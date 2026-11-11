@@ -1,0 +1,1011 @@
+/* =====================================================================
+ * PosterLab · 排版渲染引擎
+ * 纯 Canvas 2D 实现：所见即所得，预览与导出共用同一套绘制逻辑
+ * ===================================================================== */
+(function (global) {
+  'use strict';
+
+  /* ---------------- 字体 ---------------- */
+  var SANS  = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif';
+  var SERIF = '"Songti SC","Source Han Serif SC","Noto Serif SC","STSong",SimSun,"Times New Roman",serif';
+  var HEAVY = '"PingFang SC","Microsoft YaHei","Noto Sans SC",Impact,"Arial Black",sans-serif';
+  var MONO  = '"SF Mono",Menlo,Consolas,"Courier New",monospace';
+
+  var FONT_PAIRS = {
+    editorial: { label: '宋黑搭配', title: SERIF, titleWeight: 700, body: SANS, bodyWeight: 400, kicker: SANS, kickerWeight: 500 },
+    modern:    { label: '现代黑体', title: SANS,  titleWeight: 800, body: SANS, bodyWeight: 400, kicker: SANS, kickerWeight: 600 },
+    classic:   { label: '全宋衬线', title: SERIF, titleWeight: 600, body: SERIF, bodyWeight: 400, kicker: SERIF, kickerWeight: 500 },
+    impact:    { label: '超粗标题', title: HEAVY, titleWeight: 900, body: SANS, bodyWeight: 400, kicker: MONO, kickerWeight: 700 }
+  };
+
+  /* 单个文本块可以单独指定的字体（不选则跟随上面的字体搭配） */
+  var FAMILIES = {
+    serif: { label: '宋体',    stack: SERIF },
+    sans:  { label: '黑体',    stack: SANS },
+    heavy: { label: '超粗黑',  stack: HEAVY, minWeight: 800 },
+    mono:  { label: '等宽',    stack: MONO },
+    kai:   { label: '楷体',    stack: 'KaiTi,"Kaiti SC","STKaiti","Songti SC",serif' }
+  };
+
+  /* 文本块角色：眉标 / 标题 / 副标题 / 正文 / 落款 */
+  var ROLES = [
+    { id: 'kicker', name: '眉标', field: 'kicker' },
+    { id: 'title',  name: '标题', field: 'title' },
+    { id: 'sub',    name: '副标题', field: 'sub' },
+    { id: 'body',   name: '正文', field: 'body' },
+    { id: 'footer', name: '落款', field: 'footer' }
+  ];
+
+  var RATIOS = {
+    '3:4':  [1080, 1440],
+    '1:1':  [1200, 1200],
+    '4:5':  [1080, 1350],
+    '9:16': [1080, 1920],
+    '16:9': [1920, 1080],
+    'A4':   [1240, 1754]
+  };
+
+  /* ---------------- 颜色工具 ---------------- */
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    var h = 0, s = 0, l = (mx + mn) / 2, d = mx - mn;
+    if (d) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0));
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, s, l];
+  }
+
+  function hslCss(h, s, l) {
+    return 'hsl(' + ((h % 360) + 360) % 360 + ',' + Math.round(s * 100) + '%,' + Math.round(l * 100) + '%)';
+  }
+
+  function hexToRgb(hex) {
+    hex = String(hex || '').replace('#', '');
+    if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    var n = parseInt(hex, 16);
+    if (isNaN(n)) return [255, 90, 60];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbToHex(r, g, b) {
+    function p(v) { var s = Math.round(clamp(v, 0, 255)).toString(16); return s.length < 2 ? '0' + s : s; }
+    return '#' + p(r) + p(g) + p(b);
+  }
+
+  function hexA(hex, a) {
+    var c = hexToRgb(hex);
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')';
+  }
+
+  /* ---------------- 底图分析（自动取色） ---------------- */
+  function analyze(img) {
+    var N = 44;
+    var c = document.createElement('canvas');
+    c.width = N; c.height = N;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, N, N);
+    var d;
+    try { d = g.getImageData(0, 0, N, N).data; } catch (e) { return { accent: '#ff5a3c', lum: 0.5 }; }
+
+    var bins = [];
+    for (var i = 0; i < 12; i++) bins.push({ w: 0, r: 0, g: 0, b: 0 });
+
+    var sr = 0, sg = 0, sb = 0, count = N * N;
+    for (var p = 0; p < d.length; p += 4) {
+      var R = d[p], G = d[p + 1], B = d[p + 2];
+      sr += R; sg += G; sb += B;
+      var hsl = rgbToHsl(R, G, B);
+      if (hsl[1] > 0.16 && hsl[2] > 0.12 && hsl[2] < 0.88) {
+        var k = Math.floor(hsl[0] / 30) % 12;
+        var w = hsl[1] * (1 - Math.abs(hsl[2] - 0.5) * 1.2);
+        bins[k].w += w; bins[k].r += R * w; bins[k].g += G * w; bins[k].b += B * w;
+      }
+    }
+
+    var top = bins[0];
+    for (var j = 1; j < bins.length; j++) if (bins[j].w > top.w) top = bins[j];
+
+    var accent;
+    if (top.w > count * 0.02) {
+      accent = rgbToHex(top.r / top.w, top.g / top.w, top.b / top.w);
+    } else {
+      accent = '#ff5a3c';
+    }
+
+    // 让强调色足够"上镜"：提高饱和度、把明度夹到中间区间
+    var ac = hexToRgb(accent);
+    var ah = rgbToHsl(ac[0], ac[1], ac[2]);
+    var s2 = Math.max(ah[1], 0.52);
+    var l2 = clamp(ah[2], 0.44, 0.64);
+    accent = hslCss(ah[0], s2, l2);
+
+    var lum = (0.2126 * (sr / count) + 0.7152 * (sg / count) + 0.0722 * (sb / count)) / 255;
+    return { accent: accent, accentHsl: [ah[0], s2, l2], lum: lum };
+  }
+
+  /* ---------------- 画布纹理（颗粒） ---------------- */
+  var grainTile = null;
+  function grainPattern(ctx) {
+    if (grainTile) return grainTile;
+    var s = 150;
+    var c = document.createElement('canvas');
+    c.width = c.height = s;
+    var g = c.getContext('2d');
+    var data = g.createImageData(s, s);
+    for (var i = 0; i < data.data.length; i += 4) {
+      var v = Math.random() * 255;
+      data.data[i] = data.data[i + 1] = data.data[i + 2] = v;
+      data.data[i + 3] = 22;
+    }
+    g.putImageData(data, 0, 0);
+    grainTile = c;
+    return c;
+  }
+
+  /* ---------------- 随机 ---------------- */
+  function rng(seed) {
+    var s = (seed || 1) % 2147483647;
+    if (s <= 0) s += 2147483646;
+    return function () {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+  }
+
+  /* ---------------- 文字排版基础 ---------------- */
+  var CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\u2018\u2019\u201c\u201d]/;
+  var LH_SCALE = 1; // 行高倍率（由 style.lineHeight 驱动）
+
+  /* 单次渲染期的外部状态：分块样式、分块位移（相对短边的比例）、命中框 */
+  var MODS = {};      // { role: { font, scale } } —— 跟着文案走，所有版式共享
+  var POS = {};       // { role: { dx, dy } } —— 跟着版式走
+  var UNIT = 1;       // 位移的换算基准（画布短边）
+  var BOXES = [];     // 本次渲染绘制出的文本块位置，供画布拖拽命中
+  var BASES = {};     // { role: 名义字号 }（不含分块缩放、不含自动适配）—— 供界面换算 px
+
+  function modOf(role) { return (role && MODS[role]) || null; }
+
+  function tokenize(str) {
+    var out = [], buf = '';
+    for (var i = 0; i < str.length; i++) {
+      var ch = str[i];
+      if (CJK.test(ch)) {
+        if (buf) { out.push(buf); buf = ''; }
+        out.push(ch);
+      } else if (ch === ' ') {
+        if (buf) { out.push(buf); buf = ''; }
+        out.push(' ');
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf) out.push(buf);
+    return out;
+  }
+
+  function setFont(ctx, size, weight, family) {
+    ctx.font = (weight || 400) + ' ' + size + 'px ' + family;
+    try { ctx.letterSpacing = '0px'; } catch (e) {}
+  }
+
+  function setSpacing(ctx, ls) {
+    try { ctx.letterSpacing = (ls || 0) + 'px'; } catch (e) {}
+  }
+
+  /* 行首禁则：这些符号不能出现在行首 */
+  var NO_LINE_START = /^[。，、；：！？）」』】…·%\)\]\},.;:!?]$/;
+
+  function wrapText(ctx, text, maxW) {
+    var paras = String(text == null ? '' : text).split('\n');
+    var lines = [];
+    for (var i = 0; i < paras.length; i++) {
+      var para = paras[i].replace(/\s+$/, '');
+      if (!para.trim()) { lines.push(''); continue; }
+      var toks = tokenize(para.replace(/^\s+/, ''));
+      var pl = [];
+      var line = '';
+      for (var t = 0; t < toks.length; t++) {
+        var test = line + toks[t];
+        if (line && ctx.measureText(test).width > maxW) {
+          pl.push(line.replace(/\s+$/, ''));
+          line = toks[t] === ' ' ? '' : toks[t];
+        } else {
+          line = test;
+        }
+      }
+      if (line.trim()) pl.push(line.replace(/\s+$/, ''));
+
+      // 行首禁则：把跑到下一行行首的标点收回到上一行
+      for (var k = 1; k < pl.length; k++) {
+        while (pl[k].length && NO_LINE_START.test(pl[k].charAt(0))) {
+          pl[k - 1] += pl[k].charAt(0);
+          pl[k] = pl[k].slice(1);
+        }
+      }
+      for (var q = 0; q < pl.length; q++) if (pl[q].length) lines.push(pl[q]);
+    }
+    return lines.length ? lines : [];
+  }
+
+  /* 均衡断行：在不增加行数的前提下收窄行宽，避免"孤字成行" */
+  function balancedWrap(ctx, text, maxW) {
+    var base = wrapText(ctx, text, maxW);
+    if (base.length < 2) return base;
+    var lo = maxW * 0.42, hi = maxW, best = base, guard = 0;
+    while (hi - lo > 1 && guard < 11) {
+      var mid = (lo + hi) / 2;
+      var l = wrapText(ctx, text, mid);
+      if (l.length <= base.length) { best = l; hi = mid; } else { lo = mid; }
+      guard++;
+    }
+    return best;
+  }
+
+  /* 生成文本块 */
+  function makeBlock(ctx, o) {
+    var mod = o.raw ? null : modOf(o.role);
+    // 记录该角色第一次出现时的名义字号（换算 px 用；reflow 缩小的字号不覆盖）
+    if (o.role && !o.raw && !(o.role in BASES)) BASES[o.role] = o.size;
+    var size = o.size * (mod && mod.scale > 0 ? mod.scale : 1);
+    var family = o.family, weight = o.weight || 400;
+
+    if (mod && mod.font && FAMILIES[mod.font]) {
+      var F = FAMILIES[mod.font];
+      family = F.stack;
+      if (F.minWeight) weight = Math.max(weight, F.minWeight);
+    }
+
+    setFont(ctx, size, weight, family);
+    setSpacing(ctx, o.ls);
+    var lines = o.balance ? balancedWrap(ctx, o.text, o.maxW) : wrapText(ctx, o.text, o.maxW);
+    var lh = size * (o.lh || 1.4) * LH_SCALE;
+    var width = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var w = ctx.measureText(lines[i]).width;
+      if (w > width) width = w;
+    }
+    return {
+      lines: lines, size: size, lh: lh, width: width,
+      height: lines.length * lh, family: family, weight: weight,
+      ls: o.ls || 0, align: o.align || 'left', role: o.role || ''
+    };
+  }
+
+  /* 自动缩放：行数超限就缩字号 */
+  function reflow(o, size) {
+    var c = {};
+    for (var k in o) c[k] = o[k];
+    c.size = size;
+    return c;
+  }
+
+  /* 传入的字号已经包含分块缩放，标记 raw 避免二次缩放 */
+  function reflowRaw(o, size) {
+    var c = reflow(o, size);
+    c.raw = true;
+    return c;
+  }
+
+  function fitBlock(ctx, o, maxLines) {
+    if (!o.text || !String(o.text).trim()) return null;
+    var size = o.size;
+    var b = makeBlock(ctx, o);
+    var guard = 0;
+    // 分块放大过的话，允许缩回版式原本的最小值，保证行数约束不被突破
+    var mod = modOf(o.role);
+    var floor = o.size * 0.42 / (mod && mod.scale > 1 ? mod.scale : 1);
+    while ((b.lines.length > maxLines) && guard < 60 && size > floor) {
+      size *= 0.955;
+      b = makeBlock(ctx, reflow(o, size));
+      guard++;
+    }
+    return b;
+  }
+
+  /* 按可用高度反推字号 */
+  function fitByHeight(ctx, o, maxLines, maxH) {
+    var b = fitBlock(ctx, o, maxLines);
+    var guard = 0;
+    while (b && b.height > maxH && guard < 40 && b.size > o.size * 0.4) {
+      b = makeBlock(ctx, reflowRaw(o, b.size * 0.95));
+      guard++;
+    }
+    return b;
+  }
+
+  /* 在"行数上限 + 高度上限"内找最大字号（比一味缩小更不容易把标题做小） */
+  function bestFit(ctx, o, maxLines, maxH) {
+    var mod = modOf(o.role);
+    var lo = o.size * 0.26 / (mod && mod.scale > 1 ? mod.scale : 1);
+    var hi = o.size;
+    var best = makeBlock(ctx, reflow(o, lo));
+    var guard = 0;
+    while (hi - lo > 0.6 && guard < 13) {
+      var mid = (lo + hi) / 2;
+      var b = makeBlock(ctx, reflow(o, mid));
+      if (b.lines.length <= maxLines && b.height <= maxH) { best = b; lo = mid; }
+      else hi = mid;
+      guard++;
+    }
+    return best;
+  }
+
+  function paint(ctx, b, x, y, color) {
+    if (!b || !b.lines.length) return;
+
+    // 分块手动位移：不改动版式本身的排布，只把这一块挪走
+    var pos = (b.role && POS[b.role]) || null;
+    if (pos) {
+      if (pos.dx) x += pos.dx * UNIT;
+      if (pos.dy) y += pos.dy * UNIT;
+    }
+
+    setFont(ctx, b.size, b.weight, b.family);
+    setSpacing(ctx, b.ls);
+    ctx.fillStyle = color || '#fff';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = b.align;
+    for (var i = 0; i < b.lines.length; i++) {
+      if (b.lines[i]) ctx.fillText(b.lines[i], x, y + i * b.lh + b.lh / 2);
+    }
+
+    if (b.role) {
+      var left = b.align === 'center' ? x - b.width / 2 : b.align === 'right' ? x - b.width : x;
+      BOXES.push({
+        role: b.role, x: left, y: y,
+        w: Math.max(b.width, 1),
+        h: Math.max(b.lines.length * b.lh, 1),  // 分栏时 b.height 是整块高度，这里按实际行数算
+        size: b.size, lines: b.lines.length
+      });
+    }
+  }
+
+  /* ---------------- 画面元素 ---------------- */
+  function cover(ctx, img, x, y, w, h) {
+    var ir = img.width / img.height, br = w / h, sw, sh, sx, sy;
+    if (ir > br) { sh = img.height; sw = sh * br; sx = (img.width - sw) / 2; sy = 0; }
+    else { sw = img.width; sh = sw / br; sx = 0; sy = (img.height - sh) / 2; }
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  }
+
+  /* 示例底图色调：浓郁 / 暗夜 / 浅调，用来覆盖不同明暗的排版场景 */
+  var MOODS = [
+    { s: 0.72, l: [0.14, 0.34, 0.08], bl: [0.26, 0.30], bs: 0.92 },
+    { s: 0.40, l: [0.06, 0.17, 0.03], bl: [0.16, 0.26], bs: 0.62 },
+    { s: 0.44, l: [0.60, 0.76, 0.50], bl: [0.66, 0.28], bs: 0.52 }
+  ];
+
+  function procedural(ctx, x, y, w, h, seed, mood) {
+    var rnd = rng(seed || 7);
+    var hue = rnd() * 360;
+    var md = MOODS[(mood == null ? Math.floor((seed || 7) / 5) : mood) % MOODS.length];
+    var dark = md.l[1] < 0.4;
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+
+    var g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, hslCss(hue, md.s, md.l[0]));
+    g.addColorStop(0.5, hslCss(hue + 26, md.s, md.l[1]));
+    g.addColorStop(1, hslCss(hue + 62, md.s * 0.9, md.l[2]));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+
+    for (var i = 0; i < 9; i++) {
+      var r = (0.16 + rnd() * 0.52) * Math.max(w, h);
+      var bx = x + rnd() * w, by = y + rnd() * h;
+      var rg = ctx.createRadialGradient(bx, by, 0, bx, by, r);
+      var hh = (hue + 24 + rnd() * 150) % 360;
+      var bl = md.bl[0] + rnd() * md.bl[1];
+      rg.addColorStop(0, hslCss(hh, md.bs, bl).replace('hsl', 'hsla').replace(')', ',0.6)'));
+      rg.addColorStop(1, hslCss(hh, md.bs, bl).replace('hsl', 'hsla').replace(')', ',0)'));
+      ctx.fillStyle = rg;
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // 暗角，让画面更"像照片"
+    var vg = ctx.createRadialGradient(x + w / 2, y + h * 0.45, Math.min(w, h) * 0.15, x + w / 2, y + h * 0.45, Math.max(w, h) * 0.78);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, dark ? 'rgba(0,0,0,0.62)' : 'rgba(0,0,0,0.24)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(x, y, w, h);
+
+    ctx.restore();
+  }
+
+  function photo(ctx, P, rect, opts) {
+    opts = opts || {};
+    var x = rect.x, y = rect.y, w = rect.w, h = rect.h;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    if (P.img) {
+      var pad = opts.blur ? Math.max(w, h) * 0.06 : 0;
+      if (opts.blur) ctx.filter = 'blur(' + Math.max(w, h) * 0.022 + 'px)';
+      cover(ctx, P.img, x - pad, y - pad, w + pad * 2, h + pad * 2);
+      if (opts.blur) ctx.filter = 'none';
+    } else {
+      procedural(ctx, x, y, w, h, P.seed);
+    }
+    ctx.restore();
+  }
+
+  function mask(ctx, P, rect) {
+    var st = P.style, s = Number(st.maskStrength);
+    if (!s || st.mask === 'none') return;
+    var x = rect.x, y = rect.y, w = rect.w, h = rect.h;
+    // 遮罩跟随文字明暗：亮字压暗、暗字提亮
+    var dark = st.tone === 'dark';
+    var base = dark ? '255,251,244' : '6,6,9';
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+
+    if (st.mask === 'bottom' || st.mask === 'top') {
+      var a = Math.min(0.96, s * 1.1);
+      var g;
+      if (st.mask === 'bottom') {
+        g = ctx.createLinearGradient(0, y + h * 0.16, 0, y + h);
+        g.addColorStop(0, 'rgba(' + base + ',0)');
+        g.addColorStop(0.45, 'rgba(' + base + ',' + (a * 0.42).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(' + base + ',' + a.toFixed(3) + ')');
+      } else {
+        g = ctx.createLinearGradient(0, y, 0, y + h * 0.84);
+        g.addColorStop(0, 'rgba(' + base + ',' + a.toFixed(3) + ')');
+        g.addColorStop(0.5, 'rgba(' + base + ',' + (a * 0.38).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(' + base + ',0)');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+    } else if (st.mask === 'full') {
+      ctx.fillStyle = 'rgba(' + base + ',' + Math.min(0.86, s).toFixed(3) + ')';
+      ctx.fillRect(x, y, w, h);
+    } else if (st.mask === 'duotone') {
+      ctx.globalCompositeOperation = dark ? 'screen' : 'overlay';
+      ctx.fillStyle = hexA(P.pal.accent, s * 0.85);
+      ctx.fillRect(x, y, w, h);
+      ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
+      ctx.fillStyle = hexA(P.pal.accent, s * 0.3);
+      ctx.fillRect(x, y, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+      var g2 = ctx.createLinearGradient(0, y, 0, y + h);
+      g2.addColorStop(0, 'rgba(' + base + ',0.04)');
+      g2.addColorStop(1, 'rgba(' + base + ',' + (s * 0.42).toFixed(3) + ')');
+      ctx.fillStyle = g2;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
+  }
+
+  function grain(ctx, w, h) {
+    var pat = ctx.createPattern(grainPattern(), 'repeat');
+    if (!pat) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = 0.32;
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  /* ---------------- 派生尺寸 ---------------- */
+  function metrics(w, h, style) {
+    // 横版画幅按"接近 4:3 的等效短边"估算，否则字会显得过小
+    var unit = Math.min(w, h * 1.35);
+    var base = unit * 0.105 * (style.titleScale || 1);
+    return {
+      m: unit * 0.072 * (style.padding || 1),
+      title: base,
+      sub: base * 0.4,
+      body: base * 0.215,
+      kicker: base * 0.185,
+      footer: base * 0.155,
+      gapS: base * 0.2,
+      gapM: base * 0.4,
+      gapL: base * 0.72
+    };
+  }
+
+  function buildPalette(style, an) {
+    var light = style.tone !== 'dark';
+    var hsl;
+    if (style.accent) hsl = rgbToHsl.apply(null, hexToRgb(style.accent));
+    else if (an && an.accentHsl) hsl = an.accentHsl;
+    else hsl = [12, 0.85, 0.6];
+
+    // 强调色要能当"文字色"用：夹到与文字明暗同侧的安全区间
+    var h0 = hsl[0];
+    var s0 = clamp(hsl[1], 0.32, 0.92);
+    var l0 = light ? clamp(hsl[2], 0.62, 0.8) : clamp(hsl[2], 0.28, 0.46);
+
+    var ink = light ? '#f8f6f1' : '#121214';
+    return {
+      ink: ink,
+      ink2: hexA(ink, light ? 0.76 : 0.7),
+      ink3: hexA(ink, light ? 0.54 : 0.5),
+      accent: hslCss(h0, s0, l0),
+      panel: light ? '#0b0b0d' : '#f2efe6'
+    };
+  }
+
+  /* 正文行长上限（按字号折算字数），避免宽画幅下一行跑太远 */
+  function measureLimit(size, chars) { return size * chars; }
+
+  /* =====================================================================
+   * 版式
+   * ==================================================================== */
+  var TEMPLATES = {
+
+    /* ------------- 1. 居中聚焦 ------------- */
+    center: {
+      name: '居中聚焦',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        photo(ctx, P, { x: 0, y: 0, w: w, h: h }, { blur: s.mask === 'blur' });
+        mask(ctx, P, { x: 0, y: 0, w: w, h: h });
+
+        var maxW = w - m.m * 2;
+        var bodyW = Math.min(maxW * 0.78, measureLimit(m.body, 32));
+
+        function build(kk) {
+          return {
+            k: c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * kk, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * kk * 0.26, maxW: maxW, align: 'center' }) : null,
+            t: fitBlock(ctx, { role: 'title', text: c.title, size: m.title * kk, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.16, maxW: maxW, align: 'center' }, 3),
+            sub: c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * kk, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.5, lh: 1.4, maxW: Math.min(maxW * 0.9, measureLimit(m.sub * kk, 22)), align: 'center' }) : null,
+            bd: c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * kk, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.85, maxW: bodyW, align: 'center' }, 6) : null,
+            ft: c.footer ? makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.16, maxW: maxW, align: 'center' }) : null
+          };
+        }
+
+        function total(o) {
+          var t = 0;
+          if (o.k) t += o.k.height + m.gapS;
+          if (o.t) t += o.t.height;
+          if (o.sub) t += m.gapS * 1.2 + o.sub.height;
+          if (o.bd) t += m.gapM * 1.1 + o.bd.height;
+          return t;
+        }
+
+        var B = build(1);
+        var maxTotal = h - m.m * 2.2;
+        var tot = total(B);
+        if (tot > maxTotal) B = build(Math.max(0.55, maxTotal / tot));
+
+        var k = B.k, t = B.t, sub = B.sub, bd = B.bd, ft = B.ft;
+        var y = h * 0.5 - total(B) / 2;
+        var cx = w / 2;
+
+        if (k) {
+          // 小装饰线
+          var lw = Math.max(24, m.m * 0.28);
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(cx - lw / 2, y - m.gapS * 0.9, lw, Math.max(2, w * 0.0035));
+          paint(ctx, k, cx, y, pal.accent);
+          y += k.height + m.gapS;
+        }
+        if (t) { paint(ctx, t, cx, y, pal.ink); y += t.height; }
+        if (sub) { y += m.gapS * 1.2; paint(ctx, sub, cx, y, pal.ink2); y += sub.height; }
+        if (bd) { y += m.gapM * 1.1; paint(ctx, bd, cx, y, pal.ink3); }
+        if (ft) paint(ctx, ft, cx, h - m.m * 0.62, pal.ink3);
+      }
+    },
+
+    /* ------------- 2. 底部色带 ------------- */
+    band: {
+      name: '底部色带',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        photo(ctx, P, { x: 0, y: 0, w: w, h: h }, { blur: s.mask === 'blur' });
+        if (s.mask !== 'none') mask(ctx, P, { x: 0, y: 0, w: w, h: h });
+
+        var padX = m.m * 0.92;
+        var padY = m.m * 0.82;
+        var maxW = w - padX * 2;
+        var bodyW = Math.min(maxW * 0.92, measureLimit(m.body, 40));
+
+        function build(kk) {
+          return {
+            k: c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * kk, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * kk * 0.22, maxW: maxW, align: 'left' }) : null,
+            t: fitBlock(ctx, { role: 'title', text: c.title, size: m.title * 0.95 * kk, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.14, maxW: maxW, align: 'left' }, 3),
+            bd: c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * kk, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.75, maxW: bodyW, align: 'left' }, 4) : null,
+            ft: c.footer ? makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.14, maxW: maxW, align: 'left' }) : null
+          };
+        }
+
+        function inner(o) {
+          var v = 0;
+          if (o.k) v += o.k.height + m.gapS * 0.9;
+          if (o.t) v += o.t.height;
+          if (o.bd) v += m.gapM * 0.9 + o.bd.height;
+          if (o.ft) v += m.gapM + o.ft.height;
+          return v;
+        }
+
+        var B = build(1);
+        var cap = h * 0.74 - padY * 2;
+        if (inner(B) > cap) B = build(Math.max(0.5, cap / inner(B)));
+
+        var k = B.k, t = B.t, bd = B.bd, ft = B.ft;
+        var bandH = inner(B) + padY * 2;
+        var bandY = h - bandH;
+
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, bandY, w, bandH);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(0, bandY, w, Math.max(3, w * 0.005));
+
+        var y = bandY + padY;
+        if (k) { paint(ctx, k, padX, y, pal.accent); y += k.height + m.gapS * 0.9; }
+        if (t) { paint(ctx, t, padX, y, pal.ink); y += t.height; }
+        if (bd) { y += m.gapM * 0.9; paint(ctx, bd, padX, y, pal.ink2); y += bd.height; }
+        if (ft) { y += m.gapM; paint(ctx, ft, padX, y, pal.ink3); }
+      }
+    },
+
+    /* ------------- 3. 左侧竖栏 ------------- */
+    panel: {
+      name: '左侧竖栏',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        photo(ctx, P, { x: 0, y: 0, w: w, h: h }, { blur: s.mask === 'blur' });
+
+        var pw = w * 0.47;
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, 0, pw, h);
+
+        var padX = m.m * 0.72;
+        var maxW = pw - padX * 2;
+
+        var k = c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.95, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.2, maxW: maxW, align: 'left' }) : null;
+        var t = fitBlock(ctx, { role: 'title', text: c.title, size: m.title * 0.78, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.2, maxW: maxW, align: 'left' }, 4);
+        var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.86, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.4, lh: 1.5, maxW: maxW, align: 'left' }) : null;
+        var bd = c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * 0.94, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: maxW, align: 'left' }, 7) : null;
+        var ft = c.footer ? makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.92, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.12, maxW: maxW, align: 'left' }) : null;
+
+        var total = 0;
+        if (k) total += k.height + m.gapM * 0.8;
+        if (t) total += t.height;
+        if (sub) total += m.gapS * 1.4 + sub.height;
+        if (bd) total += m.gapM * 1.1 + bd.height;
+
+        // 内容过高时整体缩排，避免压到落款或出血
+        var maxTotal = h - m.m * 2.3;
+        if (total > maxTotal) {
+          var kk = Math.max(0.55, maxTotal / total);
+          if (k) k = makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.95 * kk, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.2 * kk, maxW: maxW, align: 'left' });
+          if (t) t = fitBlock(ctx, { role: 'title', text: c.title, size: m.title * 0.78 * kk, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.2, maxW: maxW, align: 'left' }, 5);
+          if (sub) sub = makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.86 * kk, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.4, lh: 1.5, maxW: maxW, align: 'left' });
+          if (bd) bd = fitBlock(ctx, { role: 'body', text: c.body, size: m.body * 0.94 * kk, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: maxW, align: 'left' }, 8);
+          total = 0;
+          if (k) total += k.height + m.gapM * 0.8;
+          if (t) total += t.height;
+          if (sub) total += m.gapS * 1.4 + sub.height;
+          if (bd) total += m.gapM * 1.1 + bd.height;
+        }
+
+        var y = (h - total) / 2;
+        // 强调方块
+        var sq = Math.max(14, m.m * 0.16);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(padX, y - sq - m.gapM * 0.7, sq, sq);
+
+        if (k) { paint(ctx, k, padX, y, pal.accent); y += k.height + m.gapM * 0.8; }
+        if (t) { paint(ctx, t, padX, y, pal.ink); y += t.height; }
+        if (sub) { y += m.gapS * 1.4; paint(ctx, sub, padX, y, pal.ink2); y += sub.height; }
+        if (bd) { y += m.gapM * 1.1; paint(ctx, bd, padX, y, pal.ink3); }
+
+        if (ft) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(padX, h - m.m * 0.95, maxW * 0.24, Math.max(2, w * 0.0028));
+          paint(ctx, ft, padX, h - m.m * 0.62, pal.ink3);
+        }
+      }
+    },
+
+    /* ------------- 4. 杂志上下 ------------- */
+    magazine: {
+      name: '杂志上下',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, 0, w, h);
+
+        var padX = m.m;
+        var maxW = w - padX * 2;
+
+        // 先量文字，再决定上区高度，避免高瘦画幅里上区空一大块
+        var k = c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.92, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.2, maxW: maxW, align: 'left' }) : null;
+        var tOpts = { role: 'title', text: c.title, size: m.title * 0.82, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.1, maxW: maxW, align: 'left' };
+        var headGap = k ? k.height + m.gapS * 0.8 : 0;
+        var t = c.title ? bestFit(ctx, tOpts, 2, h * 0.28 - m.m - headGap) : null;
+
+        var topH = clamp(m.m * 0.62 + headGap + (t ? t.height : 0) + m.m * 0.6, h * 0.15, h * 0.33);
+        var availT = topH - m.m * 1.05 - headGap;
+        if (t) t = bestFit(ctx, tOpts, 2, Math.max(availT, m.title * 0.4));
+
+        // ---- 先量下方文字块，图片吃掉剩余高度 ----
+        var colGap = m.m * 0.55;
+        var colW = Math.min((maxW - colGap) / 2, measureLimit(m.body, 22));
+        var bodyOpts = { role: 'body', text: c.body, size: m.body * 0.92, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: colW, align: 'left' };
+        var blk = c.body ? makeBlock(ctx, bodyOpts) : null;
+        var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.8, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.4, lh: 1.45, maxW: maxW, align: 'left' }) : null;
+
+        function blockH() {
+          var hh = sub ? sub.height + m.gapM : 0;
+          if (blk) hh += blk.lines.length < 3 ? blk.height : Math.ceil(blk.lines.length / 2) * blk.lh;
+          if (c.footer) hh += m.footer * 1.5 + m.gapM * 0.7; // 给落款留位，避免压字
+          return hh;
+        }
+
+        var imgH = clamp(h - topH - blockH() - m.m * 1.0, h * 0.30, h * 0.60);
+        var avail = h - topH - imgH;
+        var g2 = 0;
+        while (blk && blockH() > avail - m.m * 0.9 && g2 < 26 && blk.size > m.body * 0.55) {
+          blk = makeBlock(ctx, reflowRaw(bodyOpts, blk.size * 0.95));
+          g2++;
+        }
+        imgH = clamp(h - topH - blockH() - m.m * 1.0, h * 0.30, h * 0.60);
+        avail = h - topH - imgH;
+
+        var imgY = topH;
+        photo(ctx, P, { x: 0, y: imgY, w: w, h: imgH });
+        mask(ctx, P, { x: 0, y: imgY, w: w, h: imgH });
+
+        var y = m.m * 0.62;
+        if (k) { paint(ctx, k, padX, y, pal.accent); y += k.height + m.gapS * 0.8; }
+        if (t) paint(ctx, t, padX, y, pal.ink);
+
+        var yb = imgY + imgH + Math.max(m.m * 0.85, (avail - blockH()) / 2);
+        if (sub) { paint(ctx, sub, padX, yb, pal.ink); yb += sub.height + m.gapM; }
+
+        if (blk) {
+          if (blk.lines.length < 3) {
+            // 行数太少就不分栏，直接用整幅宽度
+            paint(ctx, makeBlock(ctx, { role: 'body', raw: true, text: c.body, size: blk.size, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: Math.min(maxW, measureLimit(blk.size, 40)), align: 'left' }), padX, yb, pal.ink2);
+          } else {
+            var half = Math.ceil(blk.lines.length / 2);
+            var left = Object.assign({}, blk, { lines: blk.lines.slice(0, half), align: 'left' });
+            var right = Object.assign({}, blk, { lines: blk.lines.slice(half), align: 'left' });
+            paint(ctx, left, padX, yb, pal.ink2);
+            if (right.lines.length) paint(ctx, right, padX + colW + colGap, yb, pal.ink2);
+          }
+        }
+
+        if (c.footer) {
+          var ft = makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.9, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.12, maxW: maxW, align: 'right' });
+          paint(ctx, ft, w - padX, h - m.m * 0.5, pal.ink3);
+        }
+      }
+    },
+
+    /* ------------- 5. 大字压图 ------------- */
+    bigtype: {
+      name: '大字压图',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        photo(ctx, P, { x: 0, y: 0, w: w, h: h }, { blur: s.mask === 'blur' });
+        if (s.mask === 'none') {
+          // 大字版式即使选"无遮罩"也给一点底部压暗，保证可读
+          var g0 = ctx.createLinearGradient(0, h * 0.35, 0, h);
+          g0.addColorStop(0, 'rgba(6,6,9,0)');
+          g0.addColorStop(1, 'rgba(6,6,9,0.62)');
+          ctx.fillStyle = g0;
+          ctx.fillRect(0, 0, w, h);
+        } else {
+          mask(ctx, P, { x: 0, y: 0, w: w, h: h });
+        }
+
+        var padX = m.m;
+        var maxW = w - padX * 2;
+
+        var k = c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.24, maxW: maxW * 0.7, align: 'left' }) : null;
+        var t = fitBlock(ctx, { role: 'title', text: c.title, size: m.title * 1.42, weight: 900, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.04, maxW: maxW, align: 'left' }, 3);
+        var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.5, lh: 1.4, maxW: maxW * 0.8, align: 'left' }) : null;
+        var bd = c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * 0.94, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.75, maxW: Math.min(maxW * 0.62, measureLimit(m.body, 30)), align: 'left' }, 4) : null;
+
+        // 自下而上排布
+        var bottom = h - m.m * 0.9;
+        var yBody = bottom;
+
+        if (c.footer) {
+          var ft = makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.14, maxW: maxW, align: 'left' });
+          paint(ctx, ft, padX, bottom, pal.ink3);
+          yBody = bottom - ft.height - m.gapS;
+        }
+
+        if (bd) {
+          paint(ctx, bd, padX, yBody - bd.height, pal.ink2);
+          // 强调线
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(padX, yBody - bd.height - m.gapS * 1.2 - Math.max(3, w * 0.005), Math.max(40, m.m * 0.5), Math.max(3, w * 0.005));
+          yBody = yBody - bd.height - m.gapS * 1.2 - Math.max(3, w * 0.005);
+        }
+
+        var titleBottom = yBody - (sub ? sub.height + m.gapS * 1.2 : m.gapM * 0.6);
+        var titleTop = titleBottom - (t ? t.height : 0);
+
+        if (sub) paint(ctx, sub, padX, titleBottom + m.gapS * 0.2, pal.accent);
+        if (t) paint(ctx, t, padX, titleTop, pal.ink);
+        if (k) {
+          var kY = titleTop - m.gapM - k.height;
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(padX, kY - m.gapS * 1.1, Math.max(20, m.m * 0.22), Math.max(2, w * 0.003));
+          paint(ctx, k, padX, kY, pal.ink2);
+        }
+
+        // 右侧竖排落款-style 标记
+        var vtext = c.footer ? '' : (P.seed % 2 ? 'POSTER' : '');
+        if (vtext) {
+          ctx.save();
+          ctx.translate(w - m.m * 0.5, h - m.m * 0.9);
+          ctx.rotate(-Math.PI / 2);
+          setFont(ctx, m.footer * 0.9, 600, MONO);
+          setSpacing(ctx, m.footer * 0.2);
+          ctx.fillStyle = pal.ink3;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(vtext, 0, 0);
+          ctx.restore();
+        }
+      }
+    },
+
+    /* ------------- 6. 留白边框 ------------- */
+    minimal: {
+      name: '留白边框',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, 0, w, h);
+
+        var padX = m.m;
+        var maxW = w - padX * 2;
+        var imgY = m.m * 1.55;
+        var imgH = h * 0.43;
+
+        photo(ctx, P, { x: padX, y: imgY, w: maxW, h: imgH });
+        if (s.mask !== 'none') mask(ctx, P, { x: padX, y: imgY, w: maxW, h: imgH });
+
+        // 顶部眉标
+        if (c.kicker) {
+          var k = makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.9, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.22, maxW: maxW * 0.6, align: 'left' });
+          paint(ctx, k, padX, m.m * 0.45, pal.ink2);
+          if (c.footer) {
+            var ft = makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.88, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.12, maxW: maxW * 0.36, align: 'right' });
+            paint(ctx, ft, w - padX, m.m * 0.45, pal.accent);
+          }
+        } else if (c.footer) {
+          var ft2 = makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.88, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.12, maxW: maxW, align: 'right' });
+          paint(ctx, ft2, w - padX, m.m * 0.45, pal.accent);
+        }
+
+        var textTop = imgY + imgH + m.gapM * 1.1;
+        var bottomY = h - m.m * 1.25;
+        var maxTextH = bottomY - textTop;
+        var AX = padX;
+
+        var bdOpts = { role: 'body', text: c.body, size: m.body * 0.92, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: Math.min(maxW, measureLimit(m.body, 36)), align: 'left' };
+        var bd = c.body ? fitBlock(ctx, bdOpts, 4) : null;
+        var gb = 0;
+        while (bd && bd.height > maxTextH * 0.44 && gb < 26 && bd.size > m.body * 0.5) {
+          bd = makeBlock(ctx, reflowRaw(bdOpts, bd.size * 0.95));
+          gb++;
+        }
+
+        var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.82, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.4, lh: 1.45, maxW: maxW, align: s.align || 'left' }) : null;
+        var tOpts2 = { role: 'title', text: c.title, size: m.title * 0.92, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.15, maxW: maxW, align: s.align || 'left' };
+        var t = c.title ? bestFit(ctx, tOpts2, 3, Math.max(maxTextH * 0.66, m.title * 0.4)) : null;
+
+        // 文字部分整体在"图片下方 / 内框上方"之间居中，避免留出突兀的空洞
+        var gapTS = m.gapS * 1.1, gapBS = m.gapM * 0.9;
+        var hasHead = !!(t || sub);
+        var stackH = (t ? t.height : 0) + (t && sub ? gapTS : 0) + (sub ? sub.height : 0) + (hasHead && bd ? gapBS : 0) + (bd ? bd.height : 0);
+        var y = textTop + Math.max(0, (maxTextH - stackH) / 2);
+
+        if (t) { paint(ctx, t, AX, y, pal.ink); y += t.height; }
+        if (sub) { if (t) y += gapTS; paint(ctx, sub, AX, y, pal.ink2); y += sub.height; }
+        if (bd) { if (hasHead) y += gapBS; paint(ctx, bd, AX, y, pal.ink3); }
+
+        // 内边框
+        ctx.strokeStyle = pal.ink3;
+        ctx.lineWidth = Math.max(1, w * 0.0012);
+        ctx.strokeRect(m.m * 0.34, m.m * 0.34, w - m.m * 0.68, h - m.m * 0.68);
+      }
+    }
+  };
+
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal'];
+
+  /* =====================================================================
+   * 主渲染
+   * ==================================================================== */
+  function render(canvas, o) {
+    var w = o.w, h = o.h, scale = o.scale || 1;
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#08080a';
+    ctx.fillRect(0, 0, w, h);
+
+    var style = o.style || {};
+    LH_SCALE = (Number(style.lineHeight) || 1.4) / 1.4;
+
+    /* 分块样式跟着文案走，分块位移跟着版式走 */
+    MODS = (style.blocks && typeof style.blocks === 'object') ? style.blocks : {};
+    POS = (style.pos && style.pos[o.layout]) || {};
+    UNIT = Math.min(w, h);
+    BOXES = [];
+    BASES = {};
+
+    var P = {
+      w: w, h: h,
+      content: o.content || {},
+      style: style,
+      fonts: FONT_PAIRS[style.font] || FONT_PAIRS.editorial,
+      pal: buildPalette(style, o.analysis),
+      m: metrics(w, h, style),
+      img: o.img || null,
+      seed: o.seed || 7
+    };
+
+    var tpl = TEMPLATES[o.layout] || TEMPLATES.center;
+    tpl.draw(ctx, P);
+
+    if (style.grain) grain(ctx, w, h);
+
+    ctx.restore();
+    canvas.__blocks = BOXES;
+    canvas.__bases = BASES;
+    /* 本版式标题的名义倍率（layout factor）：BASES.title / (基准标题字号 × titleScale)
+       界面用它把「px」换算回 titleScale；标题为空时无从得知，给 0 让界面沿用上一次的值 */
+    canvas.__titleF = BASES.title
+      ? BASES.title / (Math.min(w, h * 1.35) * 0.105 * (Number(style.titleScale) || 1))
+      : 0;
+    return canvas;
+  }
+
+  /* 示例底图：程序生成的抽象渐变图，方便没图时先看效果 */
+  function makeSample(seed, w, h, mood) {
+    w = w || 900; h = h || 1100;
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var ctx = c.getContext('2d');
+    procedural(ctx, 0, 0, w, h, seed || 7, mood);
+    // 光斑
+    var rnd = rng((seed || 7) * 3 + 11);
+    for (var i = 0; i < 5; i++) {
+      var x = rnd() * w, y = rnd() * h * 0.9, r = (0.1 + rnd() * 0.3) * w;
+      var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,' + (0.04 + rnd() * 0.09).toFixed(2) + ')');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+    grain(ctx, w, h);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+
+  global.PosterLab = {
+    RATIOS: RATIOS,
+    FONT_PAIRS: FONT_PAIRS,
+    FAMILIES: FAMILIES,
+    ROLES: ROLES,
+    TEMPLATES: TEMPLATES,
+    ORDER: ORDER,
+    render: render,
+    analyze: analyze,
+    makeSample: makeSample
+  };
+
+})(window);
