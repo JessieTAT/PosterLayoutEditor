@@ -129,6 +129,12 @@
   }
   function titleNominalPx() { return titleBasePx() * titleF() * (S.style.titleScale || 1); }
 
+  /* 留白边距：引擎里存的是倍率（100% = 版面短边的 7.2%），界面按 px 显示/输入 */
+  function padBasePx() {
+    var s = PL.RATIOS[S.ratio];
+    return Math.min(s[0], s[1] * 1.35) * 0.072;
+  }
+
   function roleBasePx(role) {
     var b = ($('#poster').__bases || {})[role];
     if (b) return b;
@@ -702,9 +708,6 @@
         show: function (v) { return v + 'px'; } },
       { sel: '#s-mask', key: 'maskStrength', out: '#o-mask',
         read: function (v) { return v / 100; },
-        show: function (v) { return Math.round(v * 100) + '%'; } },
-      { sel: '#s-pad', key: 'padding', out: '#o-pad',
-        read: function (v) { return v / 100; },
         show: function (v) { return Math.round(v * 100) + '%'; } }
     ];
 
@@ -741,6 +744,21 @@
       });
       ['change', 'pointerup', 'keyup', 'blur'].forEach(function (ev) {
         tEl.addEventListener(ev, saveNow);
+      });
+    }
+
+    /* 留白边距：直接用 px，换算回引擎的倍率（内部存倍率以兼容旧存档） */
+    var pEl = $('#s-pad');
+    if (pEl) {
+      pEl.addEventListener('input', function () {
+        var px = parseFloat(pEl.value);
+        S.style.padding = px / padBasePx();
+        $('#o-pad').textContent = Math.round(px) + 'px';
+        refresh();
+        saveLazy();
+      });
+      ['change', 'pointerup', 'keyup', 'blur'].forEach(function (ev) {
+        pEl.addEventListener(ev, saveNow);
       });
     }
 
@@ -795,8 +813,11 @@
     $('#o-ls').textContent = S.style.letterSpacing + 'px';
     $('#s-mask').value = Math.round(S.style.maskStrength * 100);
     $('#o-mask').textContent = Math.round(S.style.maskStrength * 100) + '%';
-    $('#s-pad').value = Math.round((S.style.padding || 1) * 100);
-    $('#o-pad').textContent = Math.round((S.style.padding || 1) * 100) + '%';
+    $('#s-pad').min = Math.round(padBasePx() * 0.7);
+    $('#s-pad').max = Math.round(padBasePx() * 1.4);
+    $('#s-pad').step = 1;
+    $('#s-pad').value = Math.round(padBasePx() * (S.style.padding || 1));
+    $('#o-pad').textContent = Math.round(padBasePx() * (S.style.padding || 1)) + 'px';
     $('#grainChk').checked = !!S.style.grain;
     syncSizeUI();
 
