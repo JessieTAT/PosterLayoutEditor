@@ -99,6 +99,16 @@
 
     <section class="sec">
       <div class="secHead"><h3>版式</h3><span class="hint">6 种预设</span></div>
+
+      <div class="rowline sizeRow">
+        <span class="rowLabel">画幅尺寸</span>
+        <input type="number" id="n-w" class="numBox" min="200" max="6000" step="10" title="画布宽度（px）">
+        <span class="sizeX">×</span>
+        <input type="number" id="n-h" class="numBox" min="200" max="6000" step="10" title="画布高度（px）">
+        <span class="sizeUnit">px</span>
+        <button class="btn mini ghost" id="btnLock" type="button" title="改宽高时自动保持比例">比例已锁</button>
+      </div>
+
       <div class="tplGrid" id="tplGrid"></div>
     </section>
 

@@ -10,6 +10,8 @@
 
   var DEFAULTS = {
     ratio: '3:4',
+    size: { w: 1080, h: 1440 },   // 画布像素尺寸；ratio 只是"当前尺寸的近似比例"标签
+    lockRatio: true,             // 改宽/高时是否联动另一边
     layout: 'center',
     content: {
       kicker: '2026 春季新品发布',
@@ -59,6 +61,13 @@
       if (!raw) return base;
       var saved = JSON.parse(raw);
       if (saved.ratio && PL.RATIOS[saved.ratio]) base.ratio = saved.ratio;
+      if (saved.size && saved.size.w > 0 && saved.size.h > 0) {
+        base.size = { w: Math.round(saved.size.w), h: Math.round(saved.size.h) };
+      } else if (PL.RATIOS[base.ratio]) {
+        base.size = { w: PL.RATIOS[base.ratio][0], h: PL.RATIOS[base.ratio][1] };  // 旧存档只有比例
+      }
+      base.ratio = ratioOf(base.size);
+      if (typeof saved.lockRatio === 'boolean') base.lockRatio = saved.lockRatio;
       if (saved.layout && PL.TEMPLATES[saved.layout]) base.layout = saved.layout;
       if (saved.content) Object.keys(base.content).forEach(function (k) {
         if (typeof saved.content[k] === 'string') base.content[k] = saved.content[k];
@@ -77,10 +86,30 @@
   function save() {
     try {
       localStorage.setItem(KEY, JSON.stringify({
-        ratio: S.ratio, layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || ''
+        ratio: S.ratio, size: S.size, lockRatio: S.lockRatio,
+        layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || ''
       }));
     } catch (e) {}
     syncBlocks();
+  }
+
+  /* ---------------- 画幅尺寸 ----------------
+     画布尺寸可自由输入；ratio 只用于高亮顶部的预设按钮（同比例即算命中） */
+  var MIN_SIDE = 200, MAX_SIDE = 6000;
+
+  function ratioOf(size) {
+    var keys = Object.keys(PL.RATIOS);
+    for (var i = 0; i < keys.length; i++) {
+      var r = PL.RATIOS[keys[i]];
+      if (Math.abs(r[0] * size.h - r[1] * size.w) <= Math.max(2, size.w * 0.002)) return keys[i];
+    }
+    return '';
+  }
+
+  function setSize(w, h) {
+    S.size = { w: Math.max(MIN_SIDE, Math.min(MAX_SIDE, Math.round(w))),
+               h: Math.max(MIN_SIDE, Math.min(MAX_SIDE, Math.round(h))) };
+    S.ratio = ratioOf(S.size);
   }
 
   /* 连续拖动/打字时不必每一帧都落盘：合并成一次写，手感更跟手 */
@@ -118,8 +147,8 @@
   };
 
   function titleBasePx() {
-    var s = PL.RATIOS[S.ratio];
-    return Math.min(s[0], s[1] * 1.35) * 0.105;
+    var s = designSize();
+    return Math.min(s.W, s.H * 1.35) * 0.105;
   }
   var lastTitleF = 1;
   function titleF() {
@@ -131,8 +160,8 @@
 
   /* 留白边距：引擎里存的是倍率（100% = 版面短边的 7.2%），界面按 px 显示/输入 */
   function padBasePx() {
-    var s = PL.RATIOS[S.ratio];
-    return Math.min(s[0], s[1] * 1.35) * 0.072;
+    var s = designSize();
+    return Math.min(s.W, s.H * 1.35) * 0.072;
   }
 
   function roleBasePx(role) {
@@ -208,7 +237,8 @@
       b.dataset.ratio = k;
       b.textContent = k;
       b.addEventListener('click', function () {
-        S.ratio = k;
+        var r = PL.RATIOS[k];
+        setSize(r[0], r[1]);
         syncUI(); refresh(); save();
       });
       box.appendChild(b);
@@ -571,7 +601,8 @@
   var hover = null;
 
   function designSize() {
-    var r = PL.RATIOS[S.ratio];
+    if (S.size && S.size.w > 0 && S.size.h > 0) return { W: S.size.w, H: S.size.h };
+    var r = PL.RATIOS[S.ratio] || PL.RATIOS['3:4'];
     return { W: r[0], H: r[1] };
   }
 
@@ -837,6 +868,39 @@
     });
   }
 
+  /* ---------------- 画幅尺寸输入 ---------------- */
+  function bindSizeControls() {
+    var wEl = $('#n-w'), hEl = $('#n-h'), lk = $('#btnLock');
+    if (!wEl || !hEl) return;
+
+    var apply = function (src) {
+      var w = parseFloat(wEl.value), h = parseFloat(hEl.value);
+      if (isNaN(w) || isNaN(h)) return;
+      if (S.lockRatio) {
+        var cur = designSize();               // 以"上一次生效的尺寸"为比例基准
+        if (src === 'w') h = w * cur.H / cur.W;
+        else w = h * cur.W / cur.H;
+      }
+      setSize(w, h);
+      syncUI(); refresh(); saveLazy();
+    };
+
+    wEl.addEventListener('input', function () { apply('w'); });
+    hEl.addEventListener('input', function () { apply('h'); });
+    [wEl, hEl].forEach(function (el) {
+      el.addEventListener('change', saveNow);
+      el.addEventListener('blur', function () { syncUI(); saveNow(); });
+    });
+
+    if (lk) {
+      lk.addEventListener('click', function () {
+        S.lockRatio = !S.lockRatio;
+        syncUI(); save();
+        toast(S.lockRatio ? '改宽高时会自动保持比例' : '宽高可各自独立调整');
+      });
+    }
+  }
+
   /* ---------------- 一键换版 ---------------- */
   function shuffle() {
     S.layout = pick(PL.ORDER);
@@ -854,6 +918,15 @@
     document.querySelectorAll('#ratioPills button').forEach(function (b) {
       b.classList.toggle('on', b.dataset.ratio === S.ratio);
     });
+    var ds = designSize();
+    var wEl = $('#n-w'), hEl = $('#n-h');
+    if (wEl && document.activeElement !== wEl) wEl.value = ds.W;
+    if (hEl && document.activeElement !== hEl) hEl.value = ds.H;
+    var lk = $('#btnLock');
+    if (lk) {
+      lk.classList.toggle('on', !!S.lockRatio);
+      lk.textContent = S.lockRatio ? '比例已锁' : '自由比例';
+    }
     document.querySelectorAll('#tplGrid .tpl').forEach(function (b) {
       b.classList.toggle('on', b.dataset.id === S.layout);
     });
@@ -896,8 +969,8 @@
   }
 
   function drawMain() {
-    var size = PL.RATIOS[S.ratio];
-    var W = size[0], H = size[1];
+    var size = designSize();
+    var W = size.W, H = size.H;
     var stage = $('#stage');
     var availW = Math.max(120, stage.clientWidth - 58);
     var availH = Math.max(120, stage.clientHeight - 98);
@@ -916,7 +989,7 @@
     canvas.style.width = cssW + 'px';
     canvas.style.height = cssH + 'px';
 
-    $('#sizeInfo').textContent = W + ' × ' + H + ' · ' + S.ratio + ' · 拖动文字可微调 · 导出 2×';
+    $('#sizeInfo').textContent = W + ' × ' + H + ' · ' + (S.ratio || '自定义') + ' · 拖动文字可微调 · 导出 2×';
     syncSizeUI();
   }
 
@@ -924,11 +997,11 @@
   var thumbQueue = null;
   var thumbRaf = 0;
   function drawThumbs() {
-    var size = PL.RATIOS[S.ratio];
+    var size = designSize();
     thumbQueue = {
       list: Array.prototype.slice.call(document.querySelectorAll('#tplGrid .tpl')),
-      W: size[0], H: size[1],
-      sc: Math.min(86 / size[0], 104 / size[1]),
+      W: size.W, H: size.H,
+      sc: Math.min(86 / size.W, 104 / size.H),
       i: 0
     };
     if (!thumbRaf) thumbRaf = requestAnimationFrame(stepThumbs);
@@ -969,8 +1042,8 @@
 
   /* ---------------- 导出 ---------------- */
   function exportPNG() {
-    var size = PL.RATIOS[S.ratio];
-    var W = size[0], H = size[1];
+    var size = designSize();
+    var W = size.W, H = size.H;
     var c = document.createElement('canvas');
     var o = posterOpts();
     o.w = W; o.h = H; o.scale = 2; o.layout = S.layout;
@@ -978,7 +1051,8 @@
     c.toBlob(function (blob) {
       if (!blob) { toast('导出失败，请重试'); return; }
       var a = document.createElement('a');
-      var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + S.ratio.replace(':', 'x') + '-' + Date.now() + '.png';
+      var tag = S.ratio ? S.ratio.replace(':', 'x') : W + 'x' + H;
+      var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + tag + '-' + Date.now() + '.png';
       a.href = URL.createObjectURL(blob);
       a.download = name;
       a.click();
@@ -1000,6 +1074,7 @@
     bindImage();
     bindStyleControls();
     bindBlockControls();
+    bindSizeControls();
     bindCanvas();
 
     $('#btnShuffle').addEventListener('click', shuffle);

@@ -384,6 +384,21 @@ select.sel:focus { outline: none; border-color: rgba(124,108,255,.6); }
 .ctlLabel input.numBox:focus { outline: none; border-color: rgba(124,108,255,.6); }
 #btnClearColor { margin-left: auto; }
 
+/* 画幅尺寸行（右栏「版式」区顶部） */
+.sizeRow { gap: 6px; margin-bottom: 10px; }
+.sizeRow .numBox {
+  width: 66px; text-align: right;
+  background: #0c0d11; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text); font: inherit; font-size: 11px;
+  padding: 3px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.sizeRow .numBox:focus { outline: none; border-color: rgba(124,108,255,.6); }
+.sizeX { color: var(--dim); font-size: 11px; }
+.sizeUnit { color: var(--muted); font-size: 10.5px; }
+#btnLock { margin-left: auto; }
+#btnLock.on { border-color: rgba(124,108,255,.55); color: #cfc8ff; }
+
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
