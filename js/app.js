@@ -239,6 +239,7 @@
       b.addEventListener('click', function () {
         var r = PL.RATIOS[k];
         setSize(r[0], r[1]);
+        zoom = 0;   // 换画幅回到适应窗口
         syncUI(); refresh(); save();
       });
       box.appendChild(b);
@@ -882,6 +883,7 @@
         else w = h * cur.W / cur.H;
       }
       setSize(w, h);
+      zoom = 0;   // 尺寸变了，旧的缩放倍率没有参考意义
       syncUI(); refresh(); saveLazy();
     };
 
@@ -957,6 +959,65 @@
     syncBlocks();
   }
 
+  /* ---------------- 缩放 ----------------
+     zoom = 0 表示「适应窗口」；>0 时为相对设计尺寸的倍率（0.1–4） */
+  var zoom = 0;
+
+  function fitScale() {
+    var stage = $('#stage');
+    var size = designSize();
+    return Math.min(
+      Math.max(120, stage.clientWidth - 58) / size.W,
+      Math.max(120, stage.clientHeight - 98) / size.H
+    );
+  }
+
+  function viewScale() { return zoom > 0 ? zoom : fitScale(); }
+
+  function updateZoomLabel() {
+    var pct = $('#zPct'), fitBtn = $('#zFit');
+    if (pct) pct.textContent = Math.round(viewScale() * 100) + '%';
+    if (fitBtn) fitBtn.classList.toggle('on', zoom === 0);
+  }
+
+  function setZoom(z, ax, ay) {
+    var stage = $('#stage');
+    var prev = viewScale();
+    zoom = Math.max(0.1, Math.min(4, z));
+    drawMain();
+    updateOverlay();
+    /* 以 (ax, ay) 视口坐标为锚点保持内容不跑偏（Ctrl+滚轮缩放） */
+    if (ax !== undefined) {
+      var stR = stage.getBoundingClientRect();
+      var f = viewScale() / prev;
+      var cox = ax - stR.left + stage.scrollLeft;
+      var coy = ay - stR.top + stage.scrollTop;
+      stage.scrollLeft = Math.max(0, cox * f - (ax - stR.left));
+      stage.scrollTop = Math.max(0, coy * f - (ay - stR.top));
+    }
+  }
+
+  function bindZoom() {
+    var stage = $('#stage');
+    if (!stage) return;
+    var cur = function () { return viewScale(); };
+
+    $('#zIn').addEventListener('click', function () { setZoom(cur() * 1.25); });
+    $('#zOut').addEventListener('click', function () { setZoom(cur() / 1.25); });
+    $('#zPct').addEventListener('click', function () { setZoom(1); });
+    $('#zFit').addEventListener('click', function () {
+      zoom = 0;
+      stage.scrollLeft = 0; stage.scrollTop = 0;
+      drawMain(); updateOverlay();
+    });
+
+    stage.addEventListener('wheel', function (e) {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setZoom(cur() * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY);
+    }, { passive: false });
+  }
+
   /* ---------------- 渲染 ---------------- */
   function posterOpts() {
     return {
@@ -972,14 +1033,12 @@
     var size = designSize();
     var W = size.W, H = size.H;
     var stage = $('#stage');
-    var availW = Math.max(120, stage.clientWidth - 58);
-    var availH = Math.max(120, stage.clientHeight - 98);
-    var fit = Math.min(availW / W, availH / H);
-    var cssW = Math.round(W * fit);
-    var cssH = Math.round(H * fit);
+    var view = viewScale();
+    var cssW = Math.round(W * view);
+    var cssH = Math.round(H * view);
 
     var dpr = Math.min(2, window.devicePixelRatio || 1);
-    var scale = Math.min(1.7, Math.max(0.88, (cssW * dpr) / W));
+    var scale = Math.min(3, Math.max(0.6, cssW * dpr / W));
 
     var canvas = $('#poster');
     var o = posterOpts();
@@ -990,6 +1049,7 @@
     canvas.style.height = cssH + 'px';
 
     $('#sizeInfo').textContent = W + ' × ' + H + ' · ' + (S.ratio || '自定义') + ' · 拖动文字可微调 · 导出 2×';
+    updateZoomLabel();
     syncSizeUI();
   }
 
@@ -1076,6 +1136,7 @@
     bindBlockControls();
     bindSizeControls();
     bindCanvas();
+    bindZoom();
 
     $('#btnShuffle').addEventListener('click', shuffle);
     $('#btnExport').addEventListener('click', exportPNG);

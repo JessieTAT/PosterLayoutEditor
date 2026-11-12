@@ -91,7 +91,15 @@
       <canvas id="poster"></canvas>
       <div class="ovl" id="ovl"></div>
     </div>
-    <div class="stageInfo" id="sizeInfo"></div>
+    <div class="stageBar">
+      <div class="stageInfo" id="sizeInfo"></div>
+      <div class="zoomCtl" title="Ctrl + 滚轮也可缩放">
+        <button type="button" id="zOut" aria-label="缩小">−</button>
+        <button type="button" id="zPct" class="zPct" title="点击回到 100%">100%</button>
+        <button type="button" id="zIn" aria-label="放大">+</button>
+        <button type="button" id="zFit" title="缩放到适应窗口">适应</button>
+      </div>
+    </div>
   </main>
 
   <!-- ================= 右侧：版式与风格 ================= -->
