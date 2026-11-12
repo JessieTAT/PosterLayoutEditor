@@ -340,6 +340,10 @@
   function paint(ctx, b, x, y, color) {
     if (!b || !b.lines.length) return;
 
+    // 分块手动颜色：blockOf(role).color 覆盖版式给的默认色
+    var modC = b.role && MODS[b.role] && MODS[b.role].color;
+    if (modC) color = modC;
+
     // 分块手动位移：不改动版式本身的排布，只把这一块挪走
     var pos = (b.role && POS[b.role]) || null;
     if (pos) {

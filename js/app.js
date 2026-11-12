@@ -149,11 +149,28 @@
   }
 
   function fmtPx(nom, act) {
-    var s = Math.round(nom) + 'px';
+    /* 数字框已显示名义值，这里只标出引擎实际画出来的字号（空间不足被缩小时） */
     if (act && Math.abs(act - nom) > nom * 0.03) {
-      s += '<i title="版式空间不够时引擎会自动缩小字号，这里显示最终画出来的大小">实际' + Math.round(act) + 'px</i>';
+      return '<i title="版式空间不够时引擎会自动缩小字号，这里显示最终画出来的大小">实际' + Math.round(act) + 'px</i>';
     }
-    return s;
+    return '';
+  }
+
+  /* 字号数字框：滑块旁可直接输入 px，与滑块双向同步 */
+  function bindPxInput(numSel, sliderSel, apply) {
+    var el = $(numSel), sl = $(sliderSel);
+    if (!el || !sl) return;
+    var commit = function (commit) {
+      var v = parseFloat(el.value);
+      if (isNaN(v)) { if (commit) syncSizeUI(); return; }
+      var px = Math.min(+sl.max, Math.max(+sl.min, Math.round(v)));
+      apply(px);
+      sl.value = px;
+      commit ? saveNow() : saveLazy();
+    };
+    el.addEventListener('input', function () { commit(false); });
+    el.addEventListener('change', function () { commit(true); });
+    el.addEventListener('blur', saveNow);
   }
 
   /* 渲染后同步字号滑块的范围与数值（用户正在拖的不动，避免打断） */
@@ -165,6 +182,8 @@
       var hi = Math.max(lo + 20, Math.round(base * 1.45));
       t.min = lo; t.max = hi; t.step = 1;
       if (document.activeElement !== t) t.value = Math.round(titleNominalPx());
+      var nT = $('#n-title');
+      if (nT && document.activeElement !== nT) nT.value = Math.round(titleNominalPx());
       $('#o-title').innerHTML = fmtPx(titleNominalPx(), actualPx('title'));
     }
     var bs = $('#s-bsize');
@@ -174,6 +193,8 @@
       var blk = blockOf(sel);
       var nom = roleBasePx(sel) * (blk.scale || 1);
       if (document.activeElement !== bs) bs.value = Math.min(rg[1], Math.max(rg[0], Math.round(nom)));
+      var nb = $('#n-bsize');
+      if (nb && document.activeElement !== nb) nb.value = Math.min(rg[1], Math.max(rg[0], Math.round(nom)));
       $('#o-bsize').innerHTML = fmtPx(nom, actualPx(sel));
     }
   }
@@ -323,6 +344,7 @@
     var b = blockOf(sel);
     $('#b-font').value = b.font || '';
     $('#b-font').options[0].textContent = '跟随字体搭配 · ' + (PL.FONT_PAIRS[S.style.font] || {}).label;
+    $('#b-color').value = normalizeHex(b.color) || '#ffffff';
 
     var p = posOf(sel);
     $('#posVal').textContent = 'X ' + Math.round((p.dx || 0) * 1000) / 10 + ' · Y ' + Math.round((p.dy || 0) * 1000) / 10;
@@ -355,6 +377,33 @@
       $('#s-bsize').addEventListener(ev, saveNow);
     });
 
+    /* 分块颜色：input 拖动取色实时预览，change 落盘 */
+    $('#b-color').addEventListener('input', function () {
+      if (!sel) return;
+      blockOf(sel, true).color = this.value;
+      refresh(); saveLazy();
+    });
+    $('#b-color').addEventListener('change', saveNow);
+    $('#btnClearColor').addEventListener('click', function () {
+      if (!sel) return;
+      var b = blockOf(sel);
+      delete b.color;
+      tidy(S.style.blocks, sel);
+      syncBlocks(); refresh(); save();
+    });
+
+    /* 分块字号数字框 */
+    bindPxInput('#n-bsize', '#s-bsize', function (px) {
+      if (!sel) return;
+      var base = roleBasePx(sel) || 1;
+      var v = Math.min(3, Math.max(0.25, px / base));
+      var b = blockOf(sel, true);
+      if (Math.abs(v - 1) < 0.02) delete b.scale; else b.scale = v;
+      tidy(S.style.blocks, sel);
+      $('#o-bsize').innerHTML = fmtPx(px, actualPx(sel));
+      refresh();
+    });
+
     $('#btnResetPos').addEventListener('click', function () {
       if (!sel) return;
       resetPos(sel);
@@ -365,7 +414,7 @@
       S.style.blocks = {};
       S.style.pos = {};
       syncBlocks(); refresh(); save();
-      toast('已清除分块字体与位移');
+      toast('已清除分块字体、颜色与位移');
     });
   }
 
@@ -744,6 +793,14 @@
       });
       ['change', 'pointerup', 'keyup', 'blur'].forEach(function (ev) {
         tEl.addEventListener(ev, saveNow);
+      });
+
+      /* 标题字号数字框 */
+      bindPxInput('#n-title', '#s-title', function (px) {
+        var base = titleBasePx() * titleF();
+        S.style.titleScale = base > 0 ? Math.min(1.6, Math.max(0.4, px / base)) : 1;
+        $('#o-title').innerHTML = fmtPx(titleNominalPx(), actualPx('title'));
+        refresh();
       });
     }
 

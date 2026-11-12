@@ -373,6 +373,16 @@ select.sel:focus { outline: none; border-color: rgba(124,108,255,.6); }
   margin-left: 5px;
   cursor: help;
 }
+.valGroup { display: flex; align-items: center; gap: 7px; }
+.ctlLabel input.numBox {
+  width: 56px; text-align: right;
+  background: #0c0d11; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text); font: inherit; font-size: 11px;
+  padding: 2px 5px;
+  font-variant-numeric: tabular-nums;
+}
+.ctlLabel input.numBox:focus { outline: none; border-color: rgba(124,108,255,.6); }
+#btnClearColor { margin-left: auto; }
 
 input[type="range"] {
   -webkit-appearance: none;
