@@ -33,7 +33,8 @@
       padding: 1,
       blocks: {},   // 分块样式：{ title: { font, scale } }，跟着文案走
       pos: {}       // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
-    }
+    },
+    overlays: []    // 装饰贴图：{ id, src, iw, ih, cx, cy, size, rot }
   };
 
   var MASKS = [
@@ -52,6 +53,8 @@
   var toastTimer = 0;
   var thumbTimer = 0;
   var sel = null;   // 当前选中的文字块角色
+  var selOv = null; // 当前选中的装饰贴图 id
+  var ovImgs = {};  // 装饰 id → HTMLImageElement
 
   /* ---------------- 状态持久化 ---------------- */
   function loadState() {
@@ -76,6 +79,11 @@
         if (saved.style[k] !== undefined && saved.style[k] !== null) base.style[k] = saved.style[k];
       });
       if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
+      if (Array.isArray(saved.overlays)) {
+        base.overlays = saved.overlays.filter(function (o) {
+          return o && typeof o.src === 'string' && o.src.indexOf('data:image') === 0 && o.iw > 0 && o.ih > 0;
+        });
+      }
       base._restored = true;
     } catch (e) {}
     if (!base.style.blocks || typeof base.style.blocks !== 'object') base.style.blocks = {};
@@ -87,9 +95,12 @@
     try {
       localStorage.setItem(KEY, JSON.stringify({
         ratio: S.ratio, size: S.size, lockRatio: S.lockRatio,
-        layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || ''
+        layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || '',
+        overlays: S.overlays
       }));
-    } catch (e) {}
+    } catch (e) {
+      if (e && /quota/i.test(e.name || '')) toast('浏览器存储空间不足，最近的改动可能没保存上');
+    }
     syncBlocks();
   }
 
@@ -354,8 +365,157 @@
 
   function selectBlock(role) {
     sel = role;
+    selOv = null;
     syncBlocks();
+    syncOvList();
     updateOverlay();
+  }
+
+  /* ---------------- 装饰贴图（艺术字 / 印章） ---------------- */
+  function ovOf(id) {
+    for (var i = 0; i < S.overlays.length; i++) if (S.overlays[i].id === id) return S.overlays[i];
+    return null;
+  }
+
+  /* 传给渲染引擎的装饰列表（贴上已加载的 Image 对象） */
+  function ovRenderList() {
+    return S.overlays.map(function (o) {
+      return { cx: o.cx, cy: o.cy, size: o.size, rot: o.rot, img: ovImgs[o.id] };
+    });
+  }
+
+  /* cx/cy 为画布宽高比例，size 为画布宽度比例，rot 为角度 */
+  function ovGeom(o) {
+    var W = designSize();
+    var ow = o.size * W.W;
+    return { cx: o.cx * W.W, cy: o.cy * W.H, w: ow, h: ow * o.ih / o.iw };
+  }
+
+  function ovHit(x, y) {
+    for (var i = S.overlays.length - 1; i >= 0; i--) {   // 数组靠后的画在上层，先命中
+      var o = S.overlays[i];
+      var g = ovGeom(o);
+      var a = -(o.rot || 0) * Math.PI / 180;
+      var dx = x - g.cx, dy = y - g.cy;
+      var lx = dx * Math.cos(a) - dy * Math.sin(a);
+      var ly = dx * Math.sin(a) + dy * Math.cos(a);
+      if (Math.abs(lx) <= g.w / 2 + 4 && Math.abs(ly) <= g.h / 2 + 4) return o.id;
+    }
+    return null;
+  }
+
+  function selectOv(id) {
+    selOv = id;
+    sel = null;
+    syncBlocks();
+    syncOvList();
+    updateOverlay();
+  }
+
+  function removeOv(id) {
+    for (var i = 0; i < S.overlays.length; i++) {
+      if (S.overlays[i].id === id) { S.overlays.splice(i, 1); break; }
+    }
+    delete ovImgs[id];
+    if (selOv === id) selOv = null;
+    syncOvList();
+    updateOverlay();
+    refresh();
+    save();
+    toast('已删除装饰');
+  }
+
+  function loadOvImg(o, cb) {
+    var im = new Image();
+    im.onload = function () {
+      ovImgs[o.id] = im;
+      if (cb) cb();
+      refreshMain();
+    };
+    im.src = o.src;
+  }
+
+  function addOvFiles(files) {
+    Array.prototype.slice.call(files || []).forEach(function (f) {
+      if (!/^image\//.test(f.type)) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var im = new Image();
+        im.onload = function () {
+          // 压到最长边 ≤ 800px 的 PNG（保留透明通道），控制 localStorage 体积
+          var MAXD = 800;
+          var k = Math.min(1, MAXD / Math.max(im.width, im.height));
+          var c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(im.width * k));
+          c.height = Math.max(1, Math.round(im.height * k));
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          var src;
+          try { src = c.toDataURL('image/png'); } catch (err) { src = rd.result; }
+
+          var W = designSize();
+          var o = {
+            id: 'ov' + Date.now() + Math.floor(Math.random() * 1000),
+            src: src,
+            iw: im.width, ih: im.height,
+            cx: 0.5, cy: 0.42,
+            // 初始宽度：不超过画布宽 38%，高度不超过画布高 46%
+            size: Math.min(0.38, 0.46 * W.H * (im.width / im.height) / W.W),
+            rot: 0
+          };
+          S.overlays.push(o);
+          syncOvList();
+          updateOverlay();
+          refresh();
+          save();
+          loadOvImg(o, function () {
+            selectOv(o.id);
+            toast('已添加装饰，拖到合适位置');
+          });
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(f);
+    });
+  }
+
+  function syncOvList() {
+    var el = $('#ovList');
+    if (!el) return;
+    el.innerHTML = '';
+    el.hidden = !S.overlays.length;
+    S.overlays.forEach(function (o) {
+      var it = document.createElement('div');
+      it.className = 'ovItem' + (o.id === selOv ? ' on' : '');
+      it.title = '点击选中，画布中拖动调整';
+      var im = document.createElement('img');
+      im.src = o.src;
+      it.appendChild(im);
+      var del = document.createElement('button');
+      del.className = 'ovDel';
+      del.type = 'button';
+      del.textContent = '×';
+      del.title = '删除';
+      del.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        removeOv(o.id);
+      });
+      it.appendChild(del);
+      it.addEventListener('click', function () {
+        selectOv(o.id);
+        refreshMain();
+      });
+      el.appendChild(it);
+    });
+  }
+
+  function bindOvControls() {
+    var btn = $('#btnAddOv'), input = $('#ovInput');
+    if (!btn || !input) return;
+    btn.addEventListener('click', function () { input.click(); });
+    input.addEventListener('change', function () {
+      addOvFiles(input.files);
+      input.value = '';
+    });
   }
 
   function syncBlocks() {
@@ -638,11 +798,44 @@
     return true;
   }
 
+  function paintOvSel(ovl) {
+    var o = ovOf(selOv);
+    if (!o) return false;
+    var cr = $('#poster').getBoundingClientRect();
+    var wr = $('.canvasWrap').getBoundingClientRect();
+    var k = cr.width / designSize().W;
+    var g = ovGeom(o);
+    var box = document.createElement('div');
+    box.className = 'ovSel';
+    box.style.left = (cr.left - wr.left + g.cx * k - g.w * k / 2) + 'px';
+    box.style.top = (cr.top - wr.top + g.cy * k - g.h * k / 2) + 'px';
+    box.style.width = Math.max(4, g.w * k) + 'px';
+    box.style.height = Math.max(4, g.h * k) + 'px';
+    box.style.transform = 'rotate(' + (o.rot || 0) + 'deg)';
+    var label = document.createElement('b');
+    label.textContent = '装饰';
+    box.appendChild(label);
+    var stem = document.createElement('i');
+    stem.className = 'ovStem';
+    box.appendChild(stem);
+    var rot = document.createElement('i');
+    rot.className = 'ovDot rotate';
+    rot.title = '拖动旋转 · Shift 吸附 15°';
+    box.appendChild(rot);
+    var sc = document.createElement('i');
+    sc.className = 'ovDot scale';
+    sc.title = '拖动缩放';
+    box.appendChild(sc);
+    ovl.appendChild(box);
+    return true;
+  }
+
   function updateOverlay() {
     var ovl = $('#ovl');
     if (!ovl) return;
     ovl.innerHTML = '';
     var on = false;
+    if (selOv && paintOvSel(ovl)) on = true;
     if (sel && paintRole(ovl, sel, 's', true)) on = true;
     if (hover && hover !== sel && paintRole(ovl, hover, 'h', false)) on = true;
     ovl.classList.toggle('on', on);
@@ -665,16 +858,68 @@
     return { x: (e.clientX - cr.left) * k, y: (e.clientY - cr.top) * k };
   }
 
+  /* 选中装饰的手柄命中：返回 'scale' / 'rotate' / null（屏幕像素换算回设计坐标） */
+  function ovHandleHit(x, y) {
+    var o = ovOf(selOv);
+    if (!o) return null;
+    var cr = $('#poster').getBoundingClientRect();
+    var k = cr.width / designSize().W;   // 屏幕px / 设计px
+    var g = ovGeom(o);
+    var a = (o.rot || 0) * Math.PI / 180;
+    var ca = Math.cos(a), sa = Math.sin(a);
+    function local(lx, ly) {
+      return { x: g.cx + lx * ca - ly * sa, y: g.cy + lx * sa + ly * ca };
+    }
+    var r = 16 / k;
+    var p1 = local(g.w / 2, g.h / 2);          // 右下角缩放点
+    if (Math.hypot(x - p1.x, y - p1.y) <= r) return 'scale';
+    var p2 = local(0, -g.h / 2 - 26 / k);      // 顶部旋转点
+    if (Math.hypot(x - p2.x, y - p2.y) <= r) return 'rotate';
+    return null;
+  }
+
+  function startOvDrag(mode, d, e) {
+    var o = ovOf(selOv);
+    var g = ovGeom(o);
+    drag = {
+      ov: selOv, mode: mode,
+      x: d.x, y: d.y, cx: e.clientX, cy: e.clientY,
+      ocx: o.cx, ocy: o.cy,
+      osize: o.size, orot: o.rot || 0,
+      dist0: Math.max(8, Math.hypot(d.x - g.cx, d.y - g.cy)),
+      ang0: Math.atan2(d.y - g.cy, d.x - g.cx) * 180 / Math.PI,
+      active: mode !== 'move'   // 手柄操作立即生效；移动沿用 3px 启动阈值
+    };
+    $('#poster').classList.add('dragging');
+    try { $('#poster').setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }
+
   function bindCanvas() {
     var cv = $('#poster');
 
     cv.addEventListener('pointerdown', function (e) {
       if (e.button && e.button !== 0) return;
       var d = toDesign(e);
+
+      // 1) 装饰贴图优先：选中状态下先查手柄，再查本体
+      if (selOv) {
+        var hm = ovHandleHit(d.x, d.y);
+        if (hm) { startOvDrag(hm, d, e); return; }
+      }
+      var ovid = ovHit(d.x, d.y);
+      if (ovid) {
+        selectOv(ovid);
+        startOvDrag('move', d, e);
+        return;
+      }
+
+      // 2) 文字块
       var role = hitTest(d.x, d.y);
       if (!role) {
         sel = null;
-        syncBlocks(); updateOverlay();
+        selOv = null;
+        syncBlocks(); syncOvList(); updateOverlay();
         return;
       }
       selectBlock(role);
@@ -694,6 +939,33 @@
       var d = toDesign(e);
 
       if (drag) {
+        if (drag.ov) {
+          if (!drag.active) {
+            if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
+            drag.active = true;
+            drag.x = d.x; drag.y = d.y;
+          }
+          var o = ovOf(drag.ov);
+          if (o) {
+            var W = designSize();
+            if (drag.mode === 'move') {
+              // 允许稍微出血，但别完全跑出画布
+              o.cx = Math.min(1.25, Math.max(-0.25, drag.ocx + (d.x - drag.x) / W.W));
+              o.cy = Math.min(1.25, Math.max(-0.25, drag.ocy + (d.y - drag.y) / W.H));
+            } else if (drag.mode === 'scale') {
+              var g2 = ovGeom(o);
+              var dist = Math.hypot(d.x - g2.cx, d.y - g2.cy);
+              o.size = Math.min(2.2, Math.max(0.04, drag.osize * dist / drag.dist0));
+            } else if (drag.mode === 'rotate') {
+              var g3 = ovGeom(o);
+              var a = Math.atan2(d.y - g3.cy, d.x - g3.cx) * 180 / Math.PI - drag.ang0 + drag.orot;
+              if (e.shiftKey) a = Math.round(a / 15) * 15;
+              o.rot = Math.round(a * 10) / 10;
+            }
+            refreshMain();
+          }
+          return;
+        }
         if (!drag.active) {
           if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
           drag.active = true;
@@ -716,11 +988,15 @@
         return;
       }
 
-      var role = hitTest(d.x, d.y);
+      var ovid = ovHit(d.x, d.y);
+      var role = ovid ? null : hitTest(d.x, d.y);
+      var pick = !!(role || ovid);
       if (role !== hover) {
         hover = role;
-        cv.classList.toggle('pick', !!role);
+        cv.classList.toggle('pick', pick);
         updateOverlay();
+      } else {
+        cv.classList.toggle('pick', pick);
       }
     });
 
@@ -743,6 +1019,16 @@
 
     cv.addEventListener('dblclick', function (e) {
       var d = toDesign(e);
+      var ovid = ovHit(d.x, d.y);
+      if (ovid) {
+        var o = ovOf(ovid);
+        o.rot = 0;
+        updateOverlay();
+        refreshMain();
+        save();
+        toast('装饰旋转已复位');
+        return;
+      }
       var role = hitTest(d.x, d.y);
       if (!role) return;
       selectBlock(role);
@@ -753,9 +1039,32 @@
 
   /* 方向键微调：1px，Shift 10px */
   function nudge(e) {
-    if (!sel) return false;
     var tag = (document.activeElement && document.activeElement.tagName) || '';
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return false;
+
+    /* 装饰贴图的键盘操作 */
+    if (selOv) {
+      var o = ovOf(selOv);
+      if (!o) { selOv = null; return false; }
+      if (e.key === 'Escape') { selOv = null; syncOvList(); updateOverlay(); return true; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeOv(selOv); return true; }
+      var Wz = designSize();
+      var st2 = e.shiftKey ? 10 : 1, mx = 0, my = 0;
+      if (e.key === 'ArrowLeft') mx = -st2;
+      else if (e.key === 'ArrowRight') mx = st2;
+      else if (e.key === 'ArrowUp') my = -st2;
+      else if (e.key === 'ArrowDown') my = st2;
+      else return false;
+      e.preventDefault();
+      o.cx = Math.min(1.25, Math.max(-0.25, o.cx + mx / Wz.W));
+      o.cy = Math.min(1.25, Math.max(-0.25, o.cy + my / Wz.H));
+      refresh();
+      clearTimeout(nudge.saveT);
+      nudge.saveT = setTimeout(save, 400);
+      return true;
+    }
+
+    if (!sel) return false;
 
     var step = e.shiftKey ? 10 : 1, dx = 0, dy = 0;
     if (e.key === 'ArrowLeft') dx = -step;
@@ -1043,6 +1352,7 @@
     var canvas = $('#poster');
     var o = posterOpts();
     o.w = W; o.h = H; o.scale = scale; o.layout = S.layout;
+    o.overlays = ovRenderList();
     PL.render(canvas, o);
 
     canvas.style.width = cssW + 'px';
@@ -1107,6 +1417,7 @@
     var c = document.createElement('canvas');
     var o = posterOpts();
     o.w = W; o.h = H; o.scale = 2; o.layout = S.layout;
+    o.overlays = ovRenderList();
     PL.render(c, o);
     c.toBlob(function (blob) {
       if (!blob) { toast('导出失败，请重试'); return; }
@@ -1166,6 +1477,11 @@
     bindCanvas();
     bindZoom();
     bindFold();
+    bindOvControls();
+
+    // 恢复已保存的装饰贴图（异步加载图片后再重绘）
+    S.overlays.forEach(function (o) { loadOvImg(o); });
+    syncOvList();
 
     $('#btnShuffle').addEventListener('click', shuffle);
     $('#btnExport').addEventListener('click', exportPNG);

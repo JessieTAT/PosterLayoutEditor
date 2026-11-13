@@ -1182,6 +1182,21 @@
     var tpl = TEMPLATES[o.layout] || TEMPLATES.center;
     tpl.draw(ctx, P);
 
+    /* 装饰贴图层（艺术字 / 印章等），叠在文字之上、颗粒之下 */
+    if (o.overlays && o.overlays.length) {
+      for (var oi = 0; oi < o.overlays.length; oi++) {
+        var ov = o.overlays[oi];
+        if (!ov || !ov.img || !ov.img.width) continue;
+        var ow = (ov.size || 0.3) * w;
+        var oh = ow * ov.img.height / ov.img.width;
+        ctx.save();
+        ctx.translate((ov.cx || 0.5) * w, (ov.cy || 0.5) * h);
+        ctx.rotate((ov.rot || 0) * Math.PI / 180);
+        ctx.drawImage(ov.img, -ow / 2, -oh / 2, ow, oh);
+        ctx.restore();
+      }
+    }
+
     if (style.grain) grain(ctx, w, h);
 
     ctx.restore();

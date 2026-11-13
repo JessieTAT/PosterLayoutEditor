@@ -677,3 +677,77 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
   .stageBar { bottom: 6px; gap: 5px; }
   .stageInfo { font-size: 10px; }
 }
+
+/* ---------- 装饰贴图 ---------- */
+.ovList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 7px;
+  margin-top: 9px;
+}
+.ovItem {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background:
+    conic-gradient(#1a1b21 0 25%, #121319 0 50%, #1a1b21 0 75%, #121319 0) 0 0/12px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: .15s;
+}
+.ovItem img { max-width: 82%; max-height: 82%; object-fit: contain; }
+.ovItem:hover { border-color: #3b3f4a; }
+.ovItem.on { border-color: #8b7cff; box-shadow: 0 0 0 1px rgba(124,108,255,.45); }
+.ovDel {
+  position: absolute;
+  top: 2px; right: 2px;
+  width: 16px; height: 16px;
+  border: 0; border-radius: 50%;
+  background: rgba(10,11,14,.8);
+  color: #a8adb8;
+  font-size: 11px;
+  line-height: 16px;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  display: none;
+}
+.ovItem:hover .ovDel { display: block; }
+.ovDel:hover { color: #ff7b6b; }
+
+/* 装饰选框（旋转容器） */
+.ovl .ovSel {
+  position: absolute;
+  border: 1.5px solid #8b7cff;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 20px rgba(124,108,255,.3);
+}
+.ovl .ovSel > b {
+  position: absolute;
+  top: -20px; left: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #a89bff;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.ovl .ovDot {
+  position: absolute;
+  width: 13px; height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #8b7cff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.5);
+}
+.ovl .ovDot.scale { right: -8px; bottom: -8px; cursor: nwse-resize; }
+.ovl .ovDot.rotate { left: 50%; top: -26px; margin-left: -7px; cursor: grab; }
+.ovl .ovStem {
+  position: absolute;
+  left: 50%; top: -19px;
+  width: 1px; height: 14px;
+  background: rgba(139,124,255,.7);
+}
