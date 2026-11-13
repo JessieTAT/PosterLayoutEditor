@@ -540,6 +540,51 @@
   /* 正文行长上限（按字号折算字数），避免宽画幅下一行跑太远 */
   function measureLimit(size, chars) { return size * chars; }
 
+  /* ---------------- 节日装饰 ---------------- */
+
+  /* 双细线装饰框，返回内框 inset（供内容定位） */
+  function festFrame(ctx, pal, w, h, inset, lw) {
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = Math.max(1.4, lw);
+    ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+    var i2 = inset + Math.max(3, lw * 2.4);
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = Math.max(1, lw * 0.5);
+    ctx.strokeRect(i2, i2, w - i2 * 2, h - i2 * 2);
+    ctx.restore();
+    return i2;
+  }
+
+  /* 印章：accent 底圆角方块，落款前 4 字按传统右起 2×2 排 */
+  function sealStamp(ctx, P, x, y, size, text) {
+    var chars = String(text || '').replace(/\s+/g, '').slice(0, 4).split('');
+    if (!chars.length || size < 16) return;
+    var pal = P.pal, r = Math.max(2, size * 0.09);
+    ctx.save();
+    ctx.fillStyle = pal.accent;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + size, y, x + size, y + size, r);
+    ctx.arcTo(x + size, y + size, x, y + size, r);
+    ctx.arcTo(x, y + size, x, y, r);
+    ctx.arcTo(x, y, x + size, y, r);
+    ctx.closePath();
+    ctx.fill();
+    var cell = size / 2;
+    ctx.fillStyle = pal.panel;   // 印面文字取与正文明暗相反的颜色，保证可读
+    setFont(ctx, size * 0.33, 700, FAMILIES.kai.stack);
+    setSpacing(ctx, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (var i = 0; i < chars.length; i++) {
+      var cx = x + (1 - (i % 2)) * cell + cell / 2;   // 右列在前
+      var cy = y + Math.floor(i / 2) * cell + cell / 2;
+      ctx.fillText(chars[i], cx, cy + size * 0.02);
+    }
+    ctx.restore();
+  }
+
   /* =====================================================================
    * 版式
    * ==================================================================== */
@@ -922,10 +967,181 @@
         ctx.lineWidth = Math.max(1, w * 0.0012);
         ctx.strokeRect(m.m * 0.34, m.m * 0.34, w - m.m * 0.68, h - m.m * 0.68);
       }
+    },
+
+    /* ------------- 7. 节日竖排 ------------- */
+    festv: {
+      name: '节日竖排',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        photo(ctx, P, { x: 0, y: 0, w: w, h: h }, { blur: s.mask === 'blur' });
+        if (s.mask !== 'none') {
+          mask(ctx, P, { x: 0, y: 0, w: w, h: h });
+        } else {
+          // 无遮罩也补一层轻压暗，竖排字要压在照片上
+          var g0 = ctx.createLinearGradient(0, 0, 0, h);
+          g0.addColorStop(0, 'rgba(6,6,9,0.26)');
+          g0.addColorStop(0.5, 'rgba(6,6,9,0)');
+          g0.addColorStop(1, 'rgba(6,6,9,0.32)');
+          ctx.fillStyle = g0;
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        var fi = festFrame(ctx, pal, w, h, m.m * 0.38, Math.max(1.4, w * 0.002));
+        var maxW = w - fi * 2 - m.m;
+
+        // 顶部眉标（居中，两侧饰线）
+        var k = c.kicker ? makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.9, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.3, maxW: maxW * 0.7, align: 'center' }) : null;
+        var titleTop = fi + m.m * 0.5;
+        if (k) {
+          paint(ctx, k, w / 2, titleTop, pal.accent);
+          var ky = titleTop + k.height / 2;
+          var halfW = Math.min(maxW * 0.36, k.width / 2 + m.m * 0.35);
+          var lw2 = Math.max(16, (maxW * 0.5 - halfW) * 0.42);
+          ctx.strokeStyle = hexA(pal.accent, 0.8);
+          ctx.lineWidth = Math.max(1, w * 0.0012);
+          ctx.beginPath();
+          ctx.moveTo(w / 2 - halfW - lw2, ky); ctx.lineTo(w / 2 - halfW, ky);
+          ctx.moveTo(w / 2 + halfW, ky); ctx.lineTo(w / 2 + halfW + lw2, ky);
+          ctx.stroke();
+          titleTop += k.height + m.gapM;
+        }
+
+        // 底部横排区先量好，竖排标题吃中间剩余空间
+        var yB = h - fi - m.m * 0.5;
+        var ft = c.footer ? makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.95, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.18, maxW: maxW, align: 'center' }) : null;
+        if (ft) yB -= ft.height + m.gapS;
+        var bd = c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * 0.9, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: Math.min(maxW * 0.82, measureLimit(m.body * 0.9, 26)), align: 'center' }, 3) : null;
+        if (bd) yB -= bd.height + m.gapM * 0.6;
+        var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.85, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.4, lh: 1.5, maxW: maxW * 0.85, align: 'center' }) : null;
+        if (sub) yB -= sub.height;
+
+        // 竖排标题：按字竖排，8 字一列、右起，列间留半字空
+        var chars = (c.title || '').replace(/\s+/g, '').split('');
+        if (chars.length) {
+          var cols = chars.length > 16 ? 3 : chars.length > 8 ? 2 : 1;
+          var per = Math.ceil(chars.length / cols);
+          var sealRoom = ft ? Math.min(m.title * 0.8, m.m * 1.6) + m.gapS * 0.8 : 0;
+          var availH = Math.max(m.title * 0.6, yB - titleTop - sealRoom);
+          var vt = Math.max(m.title * 0.34, Math.min(m.title * 1.02, availH / (per * 1.12)));
+          var colGap = vt * 0.26;
+          var totalW = cols * vt + (cols - 1) * colGap;
+          var rightX = w / 2 + totalW / 2 - vt;   // 最右列 x，右起排
+          var titleH = per * vt * 1.1 * LH_SCALE;
+          for (var ci = 0; ci < cols; ci++) {
+            var seg = chars.slice(ci * per, (ci + 1) * per).join('\n');
+            var tb = makeBlock(ctx, { role: 'title', text: seg, size: vt, weight: f.titleWeight, family: f.title, ls: 0, lh: 1.1, maxW: vt * 6, align: 'center' });
+            paint(ctx, tb, rightX - ci * (vt + colGap), titleTop, pal.ink);
+          }
+          // 印章挂在最后一列（最左列）下方
+          if (ft) {
+            var sd = Math.min(vt * 1.12, m.title * 0.8);
+            sealStamp(ctx, P, rightX - (cols - 1) * (vt + colGap), titleTop + titleH + m.gapS * 0.7, sd, c.footer);
+          }
+        }
+
+        // 底部横排自下而上：落款 → 正文 → 副标
+        var yC = h - fi - m.m * 0.5;
+        if (ft) { paint(ctx, ft, w / 2, yC - ft.height, pal.ink3); yC -= ft.height + m.gapS; }
+        if (bd) { paint(ctx, bd, w / 2, yC - bd.height, pal.ink3); yC -= bd.height + m.gapM * 0.6; }
+        if (sub) paint(ctx, sub, w / 2, yC - sub.height, pal.ink2);
+      }
+    },
+
+    /* ------------- 8. 节日贺卡 ------------- */
+    festg: {
+      name: '节日贺卡',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, 0, w, h);
+        var fi = festFrame(ctx, pal, w, h, m.m * 0.34, Math.max(1.2, w * 0.0016));
+        var padX = m.m * 0.9;
+        var maxW = w - padX * 2;
+
+        // 顶部横批：居中带边框的小匾额
+        var topY = fi + m.m * 0.45;
+        if (c.kicker) {
+          var kb = makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.92, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.34, maxW: w * 0.55, align: 'center' });
+          var bw = kb.width + kb.size * 2.1, bh = kb.height + kb.size * 0.6;
+          ctx.strokeStyle = pal.accent;
+          ctx.lineWidth = Math.max(1, w * 0.0014);
+          ctx.strokeRect((w - bw) / 2, topY, bw, bh);
+          paint(ctx, kb, w / 2, topY + (bh - kb.height) / 2, pal.accent);
+          topY += bh + m.m * 0.45;
+        }
+
+        // 照片先按 40% 高度放，文字若放不下则压缩照片、再不够就整体缩字
+        var imgH = h * 0.40;
+
+        function buildAll(kk) {
+          var t = c.title ? bestFit(ctx, { role: 'title', text: c.title, size: m.title * 0.88 * kk, weight: f.titleWeight, family: f.title, ls: s.letterSpacing, balance: true, lh: 1.14, maxW: maxW * 0.8, align: 'center' }, 2, Math.max(m.title * 0.5, (bottomY() - textTopOf(imgH, kk)) * 0.5)) : null;
+          var sub = c.sub ? makeBlock(ctx, { role: 'sub', text: c.sub, balance: true, size: m.sub * 0.85 * kk, weight: f.bodyWeight, family: f.body, ls: s.letterSpacing * 0.5, lh: 1.45, maxW: maxW * 0.85, align: 'center' }) : null;
+          var bd = c.body ? fitBlock(ctx, { role: 'body', text: c.body, size: m.body * 0.9 * kk, weight: f.bodyWeight, family: f.body, ls: 0, lh: 1.8, maxW: Math.min(maxW * 0.8, measureLimit(m.body * 0.9 * kk, 26)), align: 'center' }, 3) : null;
+          var ft = c.footer ? makeBlock(ctx, { role: 'footer', text: c.footer, size: m.footer * 0.92 * kk, weight: f.kickerWeight, family: f.kicker, ls: m.footer * 0.16, maxW: maxW * 0.7, align: 'center' }) : null;
+          var dh = (t && (sub || bd)) ? m.gapM * 0.85 * kk : 0;
+          var sh = (t ? t.height : 0) + dh + (sub ? m.gapS * kk + sub.height : 0) + (bd ? m.gapM * 0.8 * kk + bd.height : 0) + (ft ? m.gapM * 0.8 * kk + ft.height : 0);
+          return { t: t, sub: sub, bd: bd, ft: ft, divH: dh, stackH: sh };
+        }
+
+        function textTopOf(ih, kk) { return topY + ih + m.gapM * 1.15 * Math.max(0.7, kk); }
+        function bottomY() { return h - fi - m.m * 0.55; }
+
+        var B = buildAll(1);
+        var avail = bottomY() - textTopOf(imgH, 1);
+        if (B.stackH > avail) {
+          // 第一步：压缩照片高度（最多压到 0.2h）
+          imgH = Math.max(h * 0.2, imgH - (B.stackH - avail) * 0.6);
+          avail = bottomY() - textTopOf(imgH, 1);
+          // 第二步：整体缩字
+          if (B.stackH > avail) B = buildAll(Math.max(0.5, avail / B.stackH));
+        }
+        var t = B.t, sub = B.sub, bd = B.bd, ft = B.ft, divH = B.divH;
+
+        photo(ctx, P, { x: padX, y: topY, w: maxW, h: imgH });
+        if (s.mask !== 'none') mask(ctx, P, { x: padX, y: topY, w: maxW, h: imgH });
+
+        var textTop = textTopOf(imgH, 1);
+        var stackH = B.stackH;
+        var y = textTop + Math.max(0, (bottomY() - textTop - stackH) / 2);
+
+        if (t) {
+          paint(ctx, t, w / 2, y, pal.ink);
+          // 印章贴在标题右下侧
+          if (ft) {
+            var sd = Math.min(t.height * 0.55, m.title * 0.5);
+            var sx = w / 2 + t.width / 2 + m.gapS * 1.2;
+            if (sx + sd < w - fi - m.m * 0.2) sealStamp(ctx, P, sx, y + t.height - sd, sd, c.footer);
+          }
+          y += t.height;
+        }
+        if (divH) {
+          // 饰线 ─◆─
+          var dy = y + divH / 2;
+          var dw = Math.max(30, m.m * 0.5);
+          var r0 = Math.max(3, m.sub * 0.24);
+          ctx.strokeStyle = hexA(pal.accent, 0.85);
+          ctx.lineWidth = Math.max(1, w * 0.0012);
+          ctx.beginPath();
+          ctx.moveTo(w / 2 - dw, dy); ctx.lineTo(w / 2 - r0 * 2.2, dy);
+          ctx.moveTo(w / 2 + r0 * 2.2, dy); ctx.lineTo(w / 2 + dw, dy);
+          ctx.stroke();
+          ctx.save();
+          ctx.translate(w / 2, dy);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(-r0, -r0, r0 * 2, r0 * 2);
+          ctx.restore();
+          y += divH;
+        }
+        if (sub) { y += m.gapS; paint(ctx, sub, w / 2, y, pal.ink2); y += sub.height; }
+        if (bd) { y += m.gapM * 0.8; paint(ctx, bd, w / 2, y, pal.ink3); y += bd.height; }
+        if (ft) { y += m.gapM * 0.8; paint(ctx, ft, w / 2, y, pal.ink3); }
+      }
     }
   };
 
-  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal'];
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg'];
 
   /* =====================================================================
    * 主渲染
