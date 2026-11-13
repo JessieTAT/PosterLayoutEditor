@@ -785,3 +785,30 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
 }
 .ovl .guide.v { width: 1px; top: 0; bottom: 0; }
 .ovl .guide.h { height: 1px; left: 0; right: 0; }
+
+/* ---------- 多选：整组包围盒 / 框选 ---------- */
+.ovl .multiBox {
+  position: absolute;
+  border: 1px dashed rgba(139,124,255,.55);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.ovl .multiBox > b {
+  position: absolute;
+  right: 0; top: -18px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #a89bff;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.ovl .marquee {
+  position: absolute;
+  border: 1px dashed rgba(139,124,255,.8);
+  background: rgba(124,108,255,.10);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.ctl input[type="range"]:disabled { opacity: .38; cursor: not-allowed; }
+.ctlLabel input.numBox:disabled { opacity: .45; cursor: not-allowed; }
+.alignRow .rowLabel { min-width: 34px; }

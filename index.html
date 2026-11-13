@@ -134,11 +134,11 @@
     </section>
 
     <section class="sec">
-      <div class="secHead"><h3>文字微调</h3><span class="hint">点画布文字也可选中</span></div>
+      <div class="secHead"><h3>文字微调</h3><span class="hint">点选 · Shift 多选</span></div>
       <div class="chips" id="blockChips"></div>
 
       <div class="rowline alignRow" id="alignRow" hidden>
-        <span class="rowLabel">对齐</span>
+        <span class="rowLabel" id="alignLabel">对齐</span>
         <div class="alignBtns">
           <button data-al="left" type="button" title="对齐画布左缘">左</button>
           <button data-al="hcenter" type="button" title="水平居中">水平</button>
@@ -148,6 +148,8 @@
           <button data-al="bottom" type="button" title="对齐画布下缘">下</button>
         </div>
       </div>
+
+      <p class="miniTip" id="multiTip" hidden></p>
 
       <p class="blockEmpty" id="blockEmpty">选一个文字块，单独设字体、颜色、字号与位置</p>
 
@@ -176,7 +178,7 @@
       </div>
 
       <button class="btn wide ghost" id="btnResetAll" type="button">复位全部</button>
-      <p class="miniTip">拖动画布上的文字可移动，方向键 1px、Shift + 方向键 10px，双击文字复位。位移按版式分别记录。</p>
+      <p class="miniTip">拖动画布上的文字可移动，方向键 1px、Shift + 方向键 10px，双击文字复位。位移按版式分别记录。Shift / Ctrl 点文字或角色按钮可多选，空白处拖出矩形也能多选。</p>
     </section>
 
     <section class="sec">

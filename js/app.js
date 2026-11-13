@@ -52,8 +52,9 @@
   var analysis = null;
   var toastTimer = 0;
   var thumbTimer = 0;
-  var sel = null;   // 当前选中的文字块角色
-  var selOv = null; // 当前选中的装饰贴图 id
+  var sel = null;      // 主选中（多选时为最后选中的那个），面板编辑作用于它
+  var selRoles = [];   // 多选集合，顺序即选择顺序；空数组表示没选文字块
+  var selOv = null;    // 当前选中的装饰贴图 id
   var ovImgs = {};  // 装饰 id → HTMLImageElement
 
   /* ---------------- 状态持久化 ---------------- */
@@ -344,7 +345,9 @@
       b.type = 'button';
       b.dataset.role = r.id;
       b.textContent = r.name;
-      b.addEventListener('click', function () { selectBlock(r.id); });
+      b.addEventListener('click', function (ev) {
+        selectBlock(r.id, ev.shiftKey || ev.ctrlKey || ev.metaKey);
+      });
       box.appendChild(b);
     });
   }
@@ -363,12 +366,37 @@
     });
   }
 
-  function selectBlock(role) {
-    sel = role;
+  /* 选中集合工具：sel 始终等于集合最后一个（主选中） */
+  function isSel(role) { return selRoles.indexOf(role) >= 0; }
+
+  function setSelRoles(list) {
+    // 去重 + 保序
+    var out = [];
+    (list || []).forEach(function (r) { if (r && out.indexOf(r) < 0) out.push(r); });
+    selRoles = out;
+    sel = out.length ? out[out.length - 1] : null;
     selOv = null;
     syncBlocks();
     syncOvList();
     updateOverlay();
+  }
+
+  function clearSel() {
+    selRoles = [];
+    sel = null;
+    selOv = null;
+    syncBlocks();
+    syncOvList();
+    updateOverlay();
+  }
+
+  /* additive：Shift/Ctrl 点击 → 追加或取消，不替换已有选择 */
+  function selectBlock(role, additive) {
+    if (!additive) { setSelRoles([role]); return; }
+    var list = selRoles.slice();
+    var i = list.indexOf(role);
+    if (i >= 0) list.splice(i, 1); else list.push(role);
+    setSelRoles(list);
   }
 
   /* ---------------- 装饰贴图（艺术字 / 印章） ---------------- */
@@ -407,6 +435,7 @@
   function selectOv(id) {
     selOv = id;
     sel = null;
+    selRoles = [];
     syncBlocks();
     syncOvList();
     updateOverlay();
@@ -519,11 +548,12 @@
   }
 
   function syncBlocks() {
+    var multi = selRoles.length > 1;
     document.querySelectorAll('#blockChips button').forEach(function (b) {
       var r = b.dataset.role;
       var has = !!(S.content[r] || '').trim();
       var styled = Object.keys(blockOf(r)).length > 0 || Object.keys(posOf(r)).length > 0;
-      b.classList.toggle('on', r === sel);
+      b.classList.toggle('on', isSel(r));
       b.classList.toggle('dim', !has);
       b.classList.toggle('mod', styled);
     });
@@ -538,23 +568,34 @@
     $('#b-color').value = normalizeHex(b.color) || '#ffffff';
 
     var p = posOf(sel);
-    $('#posVal').textContent = 'X ' + Math.round((p.dx || 0) * 1000) / 10 + ' · Y ' + Math.round((p.dy || 0) * 1000) / 10;
+    $('#posVal').textContent = multi
+      ? '已选 ' + selRoles.length + ' 块'
+      : 'X ' + Math.round((p.dx || 0) * 1000) / 10 + ' · Y ' + Math.round((p.dy || 0) * 1000) / 10;
+
+    // 多选时字号含义会歧义（各块基准字号不同），先只允许单选调整
+    var sizeLocked = multi;
+    $('#s-bsize').disabled = sizeLocked;
+    $('#n-bsize').disabled = sizeLocked;
+    $('#s-bsize').title = sizeLocked ? '多选时请单选调整字号' : '';
 
     syncSizeUI();
   }
 
   function bindBlockControls() {
+    /* 字体 / 颜色：多选时统一应用到所有选中块 */
     $('#b-font').addEventListener('change', function () {
-      if (!sel) return;
-      var b = blockOf(sel, true);
-      if (this.value) b.font = this.value;
-      else delete b.font;
-      tidy(S.style.blocks, sel);
+      if (!selRoles.length) return;
+      var v = this.value;
+      selRoles.forEach(function (role) {
+        var b = blockOf(role, true);
+        if (v) b.font = v; else delete b.font;
+        tidy(S.style.blocks, role);
+      });
       refresh(); save();
     });
 
     $('#s-bsize').addEventListener('input', function () {
-      if (!sel) return;
+      if (!sel || selRoles.length > 1) return;
       var px = parseFloat(this.value);
       var base = roleBasePx(sel) || 1;
       var v = Math.min(3, Math.max(0.25, px / base));
@@ -570,22 +611,25 @@
 
     /* 分块颜色：input 拖动取色实时预览，change 落盘 */
     $('#b-color').addEventListener('input', function () {
-      if (!sel) return;
-      blockOf(sel, true).color = this.value;
+      if (!selRoles.length) return;
+      var v = this.value;
+      selRoles.forEach(function (role) { blockOf(role, true).color = v; });
       refresh(); saveLazy();
     });
     $('#b-color').addEventListener('change', saveNow);
     $('#btnClearColor').addEventListener('click', function () {
-      if (!sel) return;
-      var b = blockOf(sel);
-      delete b.color;
-      tidy(S.style.blocks, sel);
+      if (!selRoles.length) return;
+      selRoles.forEach(function (role) {
+        var b = blockOf(role);
+        delete b.color;
+        tidy(S.style.blocks, role);
+      });
       syncBlocks(); refresh(); save();
     });
 
     /* 分块字号数字框 */
     bindPxInput('#n-bsize', '#s-bsize', function (px) {
-      if (!sel) return;
+      if (!sel || selRoles.length > 1) return;
       var base = roleBasePx(sel) || 1;
       var v = Math.min(3, Math.max(0.25, px / base));
       var b = blockOf(sel, true);
@@ -596,9 +640,9 @@
     });
 
     $('#btnResetPos').addEventListener('click', function () {
-      if (!sel) return;
-      resetPos(sel);
-      toast(roleName(sel) + ' 位置已复位');
+      if (!selRoles.length) return;
+      resetPos(selRoles.slice());
+      toast(selRoles.length > 1 ? '已复位所选 ' + selRoles.length + ' 块位置' : roleName(sel) + ' 位置已复位');
     });
 
     $('#btnResetAll').addEventListener('click', function () {
@@ -609,10 +653,11 @@
     });
   }
 
-  function resetPos(role) {
+  /* 复位位移：可传单个 role 或 role 数组 */
+  function resetPos(roles) {
     var L = S.style.pos[S.layout];
     if (L) {
-      delete L[role];
+      (Array.isArray(roles) ? roles : [roles]).forEach(function (r) { delete L[r]; });
       if (!Object.keys(L).length) delete S.style.pos[S.layout];
     }
     refresh(); save();
@@ -798,6 +843,58 @@
     return true;
   }
 
+  /* 一组文字块的包围盒（设计坐标） */
+  function unionBox(roles) {
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
+    (roles || []).forEach(function (role) {
+      roleRects(role).forEach(function (r) {
+        any = true;
+        x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
+        x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
+      });
+    });
+    return any ? { x0: x0, y0: y0, x1: x1, y1: y1 } : null;
+  }
+
+  /* 多选时的虚线外包围盒：说明对齐/拖动是相对这一组 */
+  function paintMultiBox(ovl) {
+    if (selRoles.length < 2) return false;
+    var b = unionBox(selRoles);
+    if (!b) return false;
+    var cr = $('#poster').getBoundingClientRect();
+    var wr = $('.canvasWrap').getBoundingClientRect();
+    var k = cr.width / designSize().W;
+    var el = document.createElement('div');
+    el.className = 'multiBox';
+    el.style.left = (cr.left - wr.left + b.x0 * k - 3) + 'px';
+    el.style.top = (cr.top - wr.top + b.y0 * k - 3) + 'px';
+    el.style.width = Math.max(4, (b.x1 - b.x0) * k + 6) + 'px';
+    el.style.height = Math.max(4, (b.y1 - b.y0) * k + 6) + 'px';
+    var tag = document.createElement('b');
+    tag.textContent = selRoles.length + ' 块';
+    el.appendChild(tag);
+    ovl.appendChild(el);
+    return true;
+  }
+
+  /* 框选矩形 */
+  function paintMarquee(ovl) {
+    if (!drag || !drag.marquee || !drag.active) return false;
+    var cr = $('#poster').getBoundingClientRect();
+    var wr = $('.canvasWrap').getBoundingClientRect();
+    var k = cr.width / designSize().W;
+    var x0 = Math.min(drag.x0, drag.x1), y0 = Math.min(drag.y0, drag.y1);
+    var x1 = Math.max(drag.x0, drag.x1), y1 = Math.max(drag.y0, drag.y1);
+    var el = document.createElement('div');
+    el.className = 'marquee';
+    el.style.left = (cr.left - wr.left + x0 * k) + 'px';
+    el.style.top = (cr.top - wr.top + y0 * k) + 'px';
+    el.style.width = Math.max(1, (x1 - x0) * k) + 'px';
+    el.style.height = Math.max(1, (y1 - y0) * k) + 'px';
+    ovl.appendChild(el);
+    return true;
+  }
+
   /* 拖动时若元素中心接近画布中轴，显示水平/垂直提示线 */
   function paintGuides(ovl) {
     if (!drag) return false;
@@ -815,16 +912,11 @@
         showV = Math.abs(g.cx - W.W / 2) < tol;
         showH = Math.abs(g.cy - W.H / 2) < tol;
       }
-    } else if (drag.role) {
-      var rects = roleRects(drag.role);
-      if (rects.length) {
-        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        rects.forEach(function (r) {
-          x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
-          x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
-        });
-        showV = Math.abs((x0 + x1) / 2 - W.W / 2) < tol;
-        showH = Math.abs((y0 + y1) / 2 - W.H / 2) < tol;
+    } else if (drag.roles || drag.role) {
+      var b = unionBox(drag.roles || [drag.role]);
+      if (b) {
+        showV = Math.abs((b.x0 + b.x1) / 2 - W.W / 2) < tol;
+        showH = Math.abs((b.y0 + b.y1) / 2 - W.H / 2) < tol;
       }
     }
     if (!showV && !showH) return false;
@@ -845,7 +937,9 @@
     return true;
   }
 
-  /* ---------------- 对齐（文字块 / 装饰通用） ---------------- */
+  /* ---------------- 对齐（文字块 / 装饰通用） ----------------
+     单个文字块 / 装饰 → 相对画布；
+     多选文字块 → 相对选中集合的包围盒（左、右、上、下、水平中线、垂直中线） */
   function alignSel(kind) {
     var W = designSize();
 
@@ -867,33 +961,72 @@
       return;
     }
 
-    if (!sel) return;
+    if (!selRoles.length) return;
+    var unit = Math.min(W.W, W.H);
+
+    /* 多选：以整组包围盒为基准，逐块平移 */
+    if (selRoles.length > 1) {
+      var b = unionBox(selRoles);
+      if (!b) return;
+      selRoles.forEach(function (role) {
+        var rb = unionBox([role]);
+        if (!rb) return;
+        var p = posOf(role, true);
+        if (kind === 'left') p.dx = (p.dx || 0) + (b.x0 - rb.x0) / unit;
+        else if (kind === 'hcenter') p.dx = (p.dx || 0) + ((b.x0 + b.x1) / 2 - (rb.x0 + rb.x1) / 2) / unit;
+        else if (kind === 'right') p.dx = (p.dx || 0) + (b.x1 - rb.x1) / unit;
+        else if (kind === 'top') p.dy = (p.dy || 0) + (b.y0 - rb.y0) / unit;
+        else if (kind === 'vcenter') p.dy = (p.dy || 0) + ((b.y0 + b.y1) / 2 - (rb.y0 + rb.y1) / 2) / unit;
+        else if (kind === 'bottom') p.dy = (p.dy || 0) + (b.y1 - rb.y1) / unit;
+        else return;
+        p.dx = Math.round((p.dx || 0) * 1e6) / 1e6;
+        p.dy = Math.round((p.dy || 0) * 1e6) / 1e6;
+      });
+      refresh();
+      save();
+      return;
+    }
+
     var rects = roleRects(sel);
     if (!rects.length) return;
-    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    rects.forEach(function (r) {
-      x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
-      x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
-    });
-    var unit = Math.min(W.W, W.H);
-    var p = posOf(sel, true);
-    if (kind === 'left') p.dx = (p.dx || 0) - x0 / unit;
-    else if (kind === 'hcenter') p.dx = (p.dx || 0) - ((x0 + x1) / 2 - W.W / 2) / unit;
-    else if (kind === 'right') p.dx = (p.dx || 0) - (x1 - W.W) / unit;
-    else if (kind === 'top') p.dy = (p.dy || 0) - y0 / unit;
-    else if (kind === 'vcenter') p.dy = (p.dy || 0) - ((y0 + y1) / 2 - W.H / 2) / unit;
-    else if (kind === 'bottom') p.dy = (p.dy || 0) - (y1 - W.H) / unit;
+    var rb0 = unionBox([sel]);
+    var p1 = posOf(sel, true);
+    if (kind === 'left') p1.dx = (p1.dx || 0) - rb0.x0 / unit;
+    else if (kind === 'hcenter') p1.dx = (p1.dx || 0) - ((rb0.x0 + rb0.x1) / 2 - W.W / 2) / unit;
+    else if (kind === 'right') p1.dx = (p1.dx || 0) - (rb0.x1 - W.W) / unit;
+    else if (kind === 'top') p1.dy = (p1.dy || 0) - rb0.y0 / unit;
+    else if (kind === 'vcenter') p1.dy = (p1.dy || 0) - ((rb0.y0 + rb0.y1) / 2 - W.H / 2) / unit;
+    else if (kind === 'bottom') p1.dy = (p1.dy || 0) - (rb0.y1 - W.H) / unit;
     else return;
-    p.dx = Math.round(p.dx * 5000) / 5000;
-    p.dy = Math.round(p.dy * 5000) / 5000;
-    $('#posVal').textContent = 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+    p1.dx = Math.round((p1.dx || 0) * 1e6) / 1e6;
+    p1.dy = Math.round((p1.dy || 0) * 1e6) / 1e6;
+    $('#posVal').textContent = 'X ' + Math.round(p1.dx * 1000) / 10 + ' · Y ' + Math.round(p1.dy * 1000) / 10;
     refresh();
     save();
   }
 
   function syncAlignRow() {
     var el = $('#alignRow');
+    var multi = selRoles.length > 1;
     if (el) el.hidden = !(sel || selOv);
+    var lb = $('#alignLabel');
+    if (lb) lb.textContent = multi ? '对齐所选' : '对齐';
+    var tip = $('#multiTip');
+    if (tip) {
+      tip.hidden = !multi;
+      tip.textContent = '已选 ' + selRoles.length + ' 个文字块 · 拖动/方向键一起移动，对齐按钮让它们彼此对齐';
+    }
+    // 按钮提示同步改语义
+    var titles = multi
+      ? { left: '左对齐（以所选最左缘为准）', hcenter: '水平居中对齐（所选中线）', right: '右对齐（以所选最右缘为准）',
+          top: '上对齐（以所选最高处为准）', vcenter: '垂直居中对齐（所选中线）', bottom: '下对齐（以所选最低处为准）' }
+      : { left: '对齐画布左缘', hcenter: '水平居中', right: '对齐画布右缘',
+          top: '对齐画布上缘', vcenter: '垂直居中', bottom: '对齐画布下缘' };
+    if (el) {
+      el.querySelectorAll('button').forEach(function (b) {
+        if (titles[b.dataset.al]) b.title = titles[b.dataset.al];
+      });
+    }
   }
 
   function bindAlign() {
@@ -942,9 +1075,19 @@
     ovl.innerHTML = '';
     var on = false;
     if (selOv && paintOvSel(ovl)) on = true;
-    if (sel && paintRole(ovl, sel, 's', true)) on = true;
-    if (hover && hover !== sel && paintRole(ovl, hover, 'h', false)) on = true;
+
+    if (selRoles.length > 1) {
+      selRoles.forEach(function (r) {
+        if (paintRole(ovl, r, 's', r === sel)) on = true;
+      });
+      if (paintMultiBox(ovl)) on = true;
+    } else if (sel && paintRole(ovl, sel, 's', true)) {
+      on = true;
+    }
+
+    if (hover && !isSel(hover) && paintRole(ovl, hover, 'h', false)) on = true;
     if (paintGuides(ovl)) on = true;
+    if (paintMarquee(ovl)) on = true;
     ovl.classList.toggle('on', on);
     syncAlignRow();
   }
@@ -958,6 +1101,17 @@
       if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return b.role;
     }
     return null;
+  }
+
+  /* 与矩形相交的文字块角色（框选用） */
+  function blocksInRect(x0, y0, x1, y1) {
+    var all = $('#poster').__blocks || [];
+    var out = [];
+    all.forEach(function (b) {
+      if (!b.role || out.indexOf(b.role) >= 0) return;
+      if (b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0) out.push(b.role);
+    });
+    return out;
   }
 
   function toDesign(e) {
@@ -1003,6 +1157,24 @@
     e.preventDefault();
   }
 
+  /* 开始拖动文字块（多选时整组一起动） */
+  function startBlockDrag(role, d, e) {
+    var cv = $('#poster');
+    var roles = selRoles.length ? selRoles.slice() : [role];
+    drag = {
+      roles: roles, role: role, x: d.x, y: d.y,
+      cx: e.clientX, cy: e.clientY,
+      pos0: roles.map(function (r) {
+        var p0 = posOf(r);
+        return { role: r, dx: p0.dx || 0, dy: p0.dy || 0 };
+      }),
+      active: false
+    };
+    cv.classList.add('dragging');
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }
+
   function bindCanvas() {
     var cv = $('#poster');
 
@@ -1024,29 +1196,60 @@
 
       // 2) 文字块
       var role = hitTest(d.x, d.y);
+      var additive = e.shiftKey || e.ctrlKey || e.metaKey;
+
       if (!role) {
-        sel = null;
-        selOv = null;
-        syncBlocks(); syncOvList(); updateOverlay();
+        // 多选包围盒内的空白：按整组拖动（有虚线框提示这是一个整体）
+        if (selRoles.length > 1 && !additive) {
+          var ub = unionBox(selRoles);
+          if (ub && d.x >= ub.x0 && d.x <= ub.x1 && d.y >= ub.y0 && d.y <= ub.y1) {
+            startBlockDrag(sel, d, e);
+            return;
+          }
+        }
+        // 空白处按下 → 框选；没拖出矩形就松开 = 取消选择
+        drag = {
+          marquee: true, x0: d.x, y0: d.y, x1: d.x, y1: d.y,
+          cx: e.clientX, cy: e.clientY, active: false,
+          add: additive, base: additive ? selRoles.slice() : []
+        };
+        try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+        e.preventDefault();
         return;
       }
-      selectBlock(role);
-      var p = posOf(role);
-      drag = {
-        role: role, x: d.x, y: d.y,
-        cx: e.clientX, cy: e.clientY,
-        dx: p.dx || 0, dy: p.dy || 0,
-        active: false
-      };
-      cv.classList.add('dragging');
-      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-      e.preventDefault();
+
+      // Shift / Ctrl 点击：追加或从选择中移除
+      if (additive) {
+        selectBlock(role, true);
+        return;
+      }
+
+      // 点在已选中的块上 → 保留整组选择，一起拖动；否则改为单选
+      if (!isSel(role)) {
+        selectBlock(role);
+      } else if (selRoles.length > 1) {
+        sel = role;
+        syncBlocks();
+        updateOverlay();
+      }
+      startBlockDrag(role, d, e);
     });
 
     cv.addEventListener('pointermove', function (e) {
       var d = toDesign(e);
 
       if (drag) {
+        /* 框选：拖出矩形实时显示 */
+        if (drag.marquee) {
+          if (!drag.active) {
+            if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
+            drag.active = true;
+          }
+          drag.x1 = d.x; drag.y1 = d.y;
+          updateOverlay();
+          return;
+        }
+
         if (drag.ov) {
           if (!drag.active) {
             if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
@@ -1082,16 +1285,22 @@
         }
         var size = designSize();
         var unit = Math.min(size.W, size.H);
-        var nx = drag.dx + (d.x - drag.x) / unit;
-        var ny = drag.dy + (d.y - drag.y) / unit;
+        var nx = (d.x - drag.x) / unit;
+        var ny = (d.y - drag.y) / unit;
         // 按住 Shift 锁定单方向
         if (e.shiftKey) {
-          if (Math.abs(nx - drag.dx) > Math.abs(ny - drag.dy)) ny = drag.dy; else nx = drag.dx;
+          if (Math.abs(nx) > Math.abs(ny)) ny = 0; else nx = 0;
         }
-        var p = posOf(drag.role, true);
-        p.dx = Math.round(nx * 5000) / 5000;
-        p.dy = Math.round(ny * 5000) / 5000;
-        $('#posVal').textContent = 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+        var list = drag.pos0 || [{ role: drag.role, dx: drag.dx || 0, dy: drag.dy || 0 }];
+        list.forEach(function (it) {
+          var p = posOf(it.role, true);
+          p.dx = Math.round((it.dx + nx) * 1e6) / 1e6;
+          p.dy = Math.round((it.dy + ny) * 1e6) / 1e6;
+        });
+        var pm = posOf(drag.role);
+        $('#posVal').textContent = list.length > 1
+          ? '已选 ' + list.length + ' 块'
+          : 'X ' + Math.round((pm.dx || 0) * 1000) / 10 + ' · Y ' + Math.round((pm.dy || 0) * 1000) / 10;
         refreshMain();
         return;
       }
@@ -1110,9 +1319,31 @@
 
     function endDrag(e) {
       if (!drag) return;
+      var md = drag.marquee ? drag : null;
       drag = null;
       cv.classList.remove('dragging');
       try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+
+      if (md) {
+        if (md.active) {
+          var list = blocksInRect(
+            Math.min(md.x0, md.x1), Math.min(md.y0, md.y1),
+            Math.max(md.x0, md.x1), Math.max(md.y0, md.y1)
+          );
+          if (md.add) {
+            md.base.forEach(function (r) { if (list.indexOf(r) < 0) list.push(r); });
+          }
+          setSelRoles(list);
+          if (list.length > 1) toast('已选中 ' + list.length + ' 个文字块');
+          else if (list.length === 1) toast('已选中 ' + roleName(list[0]));
+        } else {
+          clearSel();
+        }
+        updateOverlay();
+        refresh();
+        return;
+      }
+
       refresh(); save();
     }
     cv.addEventListener('pointerup', endDrag);
@@ -1179,16 +1410,23 @@
     else if (e.key === 'ArrowRight') dx = step;
     else if (e.key === 'ArrowUp') dy = -step;
     else if (e.key === 'ArrowDown') dy = step;
-    else if (e.key === 'Escape') { sel = null; syncBlocks(); updateOverlay(); return true; }
+    else if (e.key === 'Escape') { clearSel(); return true; }
     else return false;
 
     e.preventDefault();
     var size = designSize();
     var unit = Math.min(size.W, size.H);
-    var p = posOf(sel, true);
-    p.dx = Math.round(((p.dx || 0) + dx / unit) * 5000) / 5000;
-    p.dy = Math.round(((p.dy || 0) + dy / unit) * 5000) / 5000;
-    $('#posVal').textContent = 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+    var roles = selRoles.length ? selRoles.slice() : [sel];
+    roles.forEach(function (role) {
+      var p = posOf(role, true);
+      p.dx = Math.round(((p.dx || 0) + dx / unit) * 1e6) / 1e6;
+      p.dy = Math.round(((p.dy || 0) + dy / unit) * 1e6) / 1e6;
+      if (role === sel) {
+        $('#posVal').textContent = roles.length > 1
+          ? '已选 ' + roles.length + ' 块'
+          : 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+      }
+    });
     refresh();
     clearTimeout(nudge.saveT);
     nudge.saveT = setTimeout(save, 400);
