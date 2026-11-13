@@ -1121,6 +1121,34 @@
     }, 'image/png');
   }
 
+  /* ---------------- 折叠板块 ----------------
+     点板块标题收起/展开；状态按标题名存 localStorage */
+  var UI_KEY = 'posterlab.ui.v1';
+
+  function bindFold() {
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) {}
+    var folded = Array.isArray(saved.folded) ? saved.folded : [];
+
+    document.querySelectorAll('.panel .sec').forEach(function (sec) {
+      var head = sec.querySelector('.secHead');
+      var h3 = sec.querySelector('.secHead h3');
+      if (!head || !h3) return;
+      var name = h3.textContent;
+
+      sec.classList.toggle('folded', folded.indexOf(name) >= 0);
+
+      head.addEventListener('click', function () {
+        sec.classList.toggle('folded');
+        var isFolded = sec.classList.contains('folded');
+        var i = folded.indexOf(name);
+        if (isFolded && i < 0) folded.push(name);
+        if (!isFolded && i >= 0) folded.splice(i, 1);
+        try { localStorage.setItem(UI_KEY, JSON.stringify({ folded: folded })); } catch (e) {}
+      });
+    });
+  }
+
   /* ---------------- 启动 ---------------- */
   function init() {
     buildRatios();
@@ -1137,6 +1165,7 @@
     bindSizeControls();
     bindCanvas();
     bindZoom();
+    bindFold();
 
     $('#btnShuffle').addEventListener('click', shuffle);
     $('#btnExport').addEventListener('click', exportPNG);
