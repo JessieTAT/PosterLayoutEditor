@@ -798,6 +798,112 @@
     return true;
   }
 
+  /* 拖动时若元素中心接近画布中轴，显示水平/垂直提示线 */
+  function paintGuides(ovl) {
+    if (!drag) return false;
+    var W = designSize();
+    var cr = $('#poster').getBoundingClientRect();
+    var wr = $('.canvasWrap').getBoundingClientRect();
+    var k = cr.width / W.W;
+    var tol = 7 / k;   // 7 屏幕px 容差（折算成设计 px）
+    var showV = false, showH = false;
+
+    if (drag.ov) {
+      var o = ovOf(drag.ov);
+      if (o) {
+        var g = ovGeom(o);
+        showV = Math.abs(g.cx - W.W / 2) < tol;
+        showH = Math.abs(g.cy - W.H / 2) < tol;
+      }
+    } else if (drag.role) {
+      var rects = roleRects(drag.role);
+      if (rects.length) {
+        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        rects.forEach(function (r) {
+          x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
+          x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
+        });
+        showV = Math.abs((x0 + x1) / 2 - W.W / 2) < tol;
+        showH = Math.abs((y0 + y1) / 2 - W.H / 2) < tol;
+      }
+    }
+    if (!showV && !showH) return false;
+
+    var left = cr.left - wr.left, top = cr.top - wr.top;
+    if (showV) {
+      var v = document.createElement('i');
+      v.className = 'guide v';
+      v.style.left = (left + W.W / 2 * k) + 'px';
+      ovl.appendChild(v);
+    }
+    if (showH) {
+      var h = document.createElement('i');
+      h.className = 'guide h';
+      h.style.top = (top + W.H / 2 * k) + 'px';
+      ovl.appendChild(h);
+    }
+    return true;
+  }
+
+  /* ---------------- 对齐（文字块 / 装饰通用） ---------------- */
+  function alignSel(kind) {
+    var W = designSize();
+
+    if (selOv) {
+      var o = ovOf(selOv);
+      if (!o) return;
+      var g = ovGeom(o);
+      if (kind === 'left') o.cx = (g.w / 2) / W.W;
+      else if (kind === 'hcenter') o.cx = 0.5;
+      else if (kind === 'right') o.cx = (W.W - g.w / 2) / W.W;
+      else if (kind === 'top') o.cy = (g.h / 2) / W.H;
+      else if (kind === 'vcenter') o.cy = 0.5;
+      else if (kind === 'bottom') o.cy = (W.H - g.h / 2) / W.H;
+      else return;
+      o.cx = Math.round(o.cx * 5000) / 5000;
+      o.cy = Math.round(o.cy * 5000) / 5000;
+      refresh();
+      save();
+      return;
+    }
+
+    if (!sel) return;
+    var rects = roleRects(sel);
+    if (!rects.length) return;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    rects.forEach(function (r) {
+      x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
+      x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
+    });
+    var unit = Math.min(W.W, W.H);
+    var p = posOf(sel, true);
+    if (kind === 'left') p.dx = (p.dx || 0) - x0 / unit;
+    else if (kind === 'hcenter') p.dx = (p.dx || 0) - ((x0 + x1) / 2 - W.W / 2) / unit;
+    else if (kind === 'right') p.dx = (p.dx || 0) - (x1 - W.W) / unit;
+    else if (kind === 'top') p.dy = (p.dy || 0) - y0 / unit;
+    else if (kind === 'vcenter') p.dy = (p.dy || 0) - ((y0 + y1) / 2 - W.H / 2) / unit;
+    else if (kind === 'bottom') p.dy = (p.dy || 0) - (y1 - W.H) / unit;
+    else return;
+    p.dx = Math.round(p.dx * 5000) / 5000;
+    p.dy = Math.round(p.dy * 5000) / 5000;
+    $('#posVal').textContent = 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+    refresh();
+    save();
+  }
+
+  function syncAlignRow() {
+    var el = $('#alignRow');
+    if (el) el.hidden = !(sel || selOv);
+  }
+
+  function bindAlign() {
+    var row = $('#alignRow');
+    if (!row) return;
+    row.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () { alignSel(b.dataset.al); });
+    });
+  }
+
   function paintOvSel(ovl) {
     var o = ovOf(selOv);
     if (!o) return false;
@@ -838,7 +944,9 @@
     if (selOv && paintOvSel(ovl)) on = true;
     if (sel && paintRole(ovl, sel, 's', true)) on = true;
     if (hover && hover !== sel && paintRole(ovl, hover, 'h', false)) on = true;
+    if (paintGuides(ovl)) on = true;
     ovl.classList.toggle('on', on);
+    syncAlignRow();
   }
 
   function hitTest(x, y) {
@@ -1478,6 +1586,7 @@
     bindZoom();
     bindFold();
     bindOvControls();
+    bindAlign();
 
     // 恢复已保存的装饰贴图（异步加载图片后再重绘）
     S.overlays.forEach(function (o) { loadOvImg(o); });

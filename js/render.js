@@ -1026,17 +1026,19 @@
           var vt = Math.max(m.title * 0.34, Math.min(m.title * 1.02, availH / (per * 1.12)));
           var colGap = vt * 0.26;
           var totalW = cols * vt + (cols - 1) * colGap;
-          var rightX = w / 2 + totalW / 2 - vt;   // 最右列 x，右起排
+          // paint 的 center 对齐以 x 为列中心：最右列中心 = 画布中轴 + (总宽 - 列宽) / 2
+          var rightC = w / 2 + (totalW - vt) / 2;
           var titleH = per * vt * 1.1 * LH_SCALE;
           for (var ci = 0; ci < cols; ci++) {
             var seg = chars.slice(ci * per, (ci + 1) * per).join('\n');
             var tb = makeBlock(ctx, { role: 'title', text: seg, size: vt, weight: f.titleWeight, family: f.title, ls: 0, lh: 1.1, maxW: vt * 6, align: 'center' });
-            paint(ctx, tb, rightX - ci * (vt + colGap), titleTop, pal.ink);
+            paint(ctx, tb, rightC - ci * (vt + colGap), titleTop, pal.ink);
           }
-          // 印章挂在最后一列（最左列）下方
+          // 印章挂在最后一列（最左列）下方，与列居中
           if (ft) {
             var sd = Math.min(vt * 1.12, m.title * 0.8);
-            sealStamp(ctx, P, rightX - (cols - 1) * (vt + colGap), titleTop + titleH + m.gapS * 0.7, sd, c.footer);
+            var lastC = rightC - (cols - 1) * (vt + colGap);
+            sealStamp(ctx, P, lastC - sd / 2, titleTop + titleH + m.gapS * 0.7, sd, c.footer);
           }
         }
 
