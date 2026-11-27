@@ -34,8 +34,24 @@
       blocks: {},   // 分块样式：{ title: { font, scale } }，跟着文案走
       pos: {}       // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
     },
-    overlays: []    // 装饰贴图：{ id, src, iw, ih, cx, cy, size, rot }
+    overlays: [],   // 装饰贴图：{ id, src, iw, ih, cx, cy, size, rot }
+    bg: { scale: 1, dx: 0, dy: 0 }   // 底图变换：相对铺满的倍率 + 位移（以画布短边为单位）
   };
+
+  /* 数值收敛：防止脏存档里的 NaN / 越界值把画面拖坏 */
+  function clampNum(v, lo, hi, dflt) {
+    v = Number(v);
+    if (!isFinite(v)) return dflt;
+    return Math.round(Math.min(hi, Math.max(lo, v)) * 1e4) / 1e4;
+  }
+  function sanitizeBg(b) {
+    b = b || {};
+    return {
+      scale: clampNum(b.scale, 0.2, 5, 1),
+      dx: clampNum(b.dx, -1.5, 1.5, 0),
+      dy: clampNum(b.dy, -1.5, 1.5, 0)
+    };
+  }
 
   var MASKS = [
     { id: 'bottom', name: '下渐变' },
@@ -56,6 +72,7 @@
   var sel = null;      // 主选中（多选时为最后选中的那个），面板编辑作用于它
   var selRoles = [];   // 多选集合，顺序即选择顺序；空数组表示没选文字块
   var selOv = null;    // 当前选中的装饰贴图 id
+  var bgMode = false;  // 底图调整模式：画布拖动 = 平移底图，右下角圆点 = 缩放
   var ovImgs = {};  // 装饰 id → HTMLImageElement
 
   /* ---------------- 状态持久化 ---------------- */
@@ -86,6 +103,7 @@
           return o && typeof o.src === 'string' && o.src.indexOf('data:image') === 0 && o.iw > 0 && o.ih > 0;
         });
       }
+      if (saved.bg && typeof saved.bg === 'object') base.bg = sanitizeBg(saved.bg);
       base._restored = true;
     } catch (e) {}
     if (!base.style.blocks || typeof base.style.blocks !== 'object') base.style.blocks = {};
@@ -117,7 +135,7 @@
       localStorage.setItem(KEY, JSON.stringify({
         ratio: S.ratio, size: S.size, lockRatio: S.lockRatio,
         layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || '',
-        overlays: S.overlays
+        overlays: S.overlays, bg: S.bg
       }));
     } catch (e) {
       if (e && /quota/i.test(e.name || '')) toast('浏览器存储空间不足，最近的改动可能没保存上');
@@ -171,6 +189,7 @@
       ov: S.overlays.map(function (o) {
         return [o.id, o.cx, o.cy, o.size, o.rot, o.iw, o.ih, fp(o.src)];
       }),
+      bg: [S.bg.scale, S.bg.dx, S.bg.dy],
       im: fp(S.imgData), full: fp(imgSrcFull), nm: imgName
     });
   }
@@ -186,6 +205,7 @@
       imgData: S.imgData || '',
       imgFull: imgSrcFull || '',
       imgName: imgName || '',
+      bg: Object.assign({}, S.bg),
       overlays: S.overlays.map(function (o) { return Object.assign({}, o); })
     };
   }
@@ -277,7 +297,9 @@
     if (!S.style.pos) S.style.pos = {};
     S.imgData = s.imgData || '';
     imgName = s.imgName || '';
+    S.bg = sanitizeBg(s.bg);
     S.overlays = s.overlays.map(function (o) { return Object.assign({}, o); });
+    bgMode = false;
 
     if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
     clearSel();
@@ -290,6 +312,7 @@
       hist.pendingBefore = null;
       syncFields();
       syncUI();
+      syncBgUI();
       syncOvList();
       refresh();       // restoring 期间不登记历史
       writeState();
@@ -308,6 +331,7 @@
       $('#dropEmpty').hidden = false;
       $('#dropFilled').hidden = true;
       $('#imgMeta').textContent = '未选择';
+      syncBgUI();
       cb();
       return;
     }
@@ -950,9 +974,12 @@
     $('#btnClearImg').addEventListener('click', function (e) {
       e.stopPropagation();
       img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
+      S.bg = { scale: 1, dx: 0, dy: 0 };
+      setBgMode(false);
       $('#dropEmpty').hidden = false;
       $('#dropFilled').hidden = true;
       $('#imgMeta').textContent = '未选择';
+      syncBgUI();
       refresh(); save();
       toast('已移除底图，使用图形背景');
     });
@@ -984,6 +1011,7 @@
       $('#dropEmpty').hidden = true;
       $('#dropFilled').hidden = false;
       $('#imgMeta').textContent = im.width + '×' + im.height;
+      syncBgUI();
 
       if (!silent) S.imgData = shrinkImage(im);
       if (!S.style.accent) $('#accentColor').value = normalizeHex(analysis.accent);
@@ -1037,6 +1065,130 @@
     var d = document.createElement('canvas').getContext('2d');
     d.fillStyle = c;
     return d.fillStyle;
+  }
+
+  /* ---------------- 底图变换 ----------------
+     缩放 + 平移存在 S.bg 里（跟着底图走，换版式 / 撤销 / 导出都一致）。
+     画布操作单独用一个「调整模式」，避免和文字块、装饰的点击选择抢事件。 */
+  function syncBgUI() {
+    var box = $('#bgTool');
+    if (!box) return;
+    var has = !!img;
+    if (!has) bgMode = false;
+    box.hidden = !has;
+    var sc = Math.round((S.bg.scale || 1) * 100);
+    var sl = $('#s-bgScale'), num = $('#n-bgScale'), out = $('#o-bgScale');
+    if (sl && document.activeElement !== sl) sl.value = sc;
+    if (num && document.activeElement !== num) num.value = sc;
+    if (out) out.textContent = sc + '%';
+    var btn = $('#btnBgMove');
+    if (btn) {
+      btn.classList.toggle('on', bgMode);
+      btn.textContent = bgMode ? '✓ 取景中 · 点此结束' : '✥ 在画布中取景';
+    }
+  }
+
+  function applyBgScale(pct, commit) {
+    S.bg.scale = clampNum(pct / 100, 0.2, 5, 1);
+    var p = Math.round(S.bg.scale * 100);
+    $('#o-bgScale').textContent = p + '%';
+    $('#s-bgScale').value = p;
+    var nEl = $('#n-bgScale');
+    if (nEl && document.activeElement !== nEl) nEl.value = p;   // 别打断正在输入的人
+    refresh();
+    commit ? saveNow() : saveLazy();
+  }
+
+  function resetBg() {
+    S.bg = { scale: 1, dx: 0, dy: 0 };
+    syncBgUI();
+    refresh(); save();
+    toast('底图已恢复铺满、居中');
+  }
+
+  function bindBgControls() {
+    var sl = $('#s-bgScale'), num = $('#n-bgScale');
+    if (!sl || !num) return;
+    sl.addEventListener('input', function () { applyBgScale(+this.value, false); });
+    ['change', 'pointerup', 'keyup', 'blur'].forEach(function (ev) {
+      sl.addEventListener(ev, saveNow);
+    });
+    num.addEventListener('input', function () {
+      var v = parseFloat(this.value);
+      if (!isNaN(v)) applyBgScale(v, false);
+    });
+    num.addEventListener('change', function () {
+      var v = parseFloat(this.value);
+      if (isNaN(v)) { syncBgUI(); return; }
+      applyBgScale(v, true);
+      num.value = Math.round(S.bg.scale * 100);   // 越界值收敛后回填真实值
+    });
+    num.addEventListener('blur', function () { saveNow(); syncBgUI(); });
+    $('#btnBgMove').addEventListener('click', function () { setBgMode(!bgMode); });
+    $('#btnBgReset').addEventListener('click', resetBg);
+  }
+
+  /* 进入 / 退出调整模式：与文字、装饰的选中状态互斥，避免同时出现两套选框 */
+  function setBgMode(on) {
+    if (on && !img) { toast('请先上传或选一张示例底图'); return; }
+    bgMode = !!on;
+    if (bgMode) {
+      clearSel();
+      hover = null;
+      var cv = $('#poster');
+      if (cv) cv.classList.remove('pick');
+    }
+    syncBgUI();
+    updateOverlay();
+  }
+
+  /* 画布选框：整幅虚线框 + 右下角缩放点 */
+  function paintBgSel(ovl) {
+    if (!bgMode || !img) return false;
+    var cr = $('#poster').getBoundingClientRect();
+    var wr = $('.canvasWrap').getBoundingClientRect();
+    var box = document.createElement('div');
+    box.className = 'bgSel';
+    box.style.left = (cr.left - wr.left) + 'px';
+    box.style.top = (cr.top - wr.top) + 'px';
+    box.style.width = cr.width + 'px';
+    box.style.height = cr.height + 'px';
+    var label = document.createElement('b');
+    label.textContent = '底图 ' + Math.round(S.bg.scale * 100) + '% · 拖动取景 / 右下角缩放';
+    box.appendChild(label);
+    var dot = document.createElement('i');
+    dot.className = 'ovDot scale';
+    box.appendChild(dot);
+    ovl.appendChild(box);
+    return true;
+  }
+
+  /* 右下角圆点的命中区（设计坐标），其余画布区域都算拖动底图 */
+  function bgHandleHit(x, y) {
+    if (!bgMode) return null;
+    var W = designSize();
+    var cr = $('#poster').getBoundingClientRect();
+    var k = cr.width / W.W;          // 屏幕px / 设计px
+    var m = 16 / k, r = 21 / k;
+    if (Math.hypot(x - (W.W - m), y - (W.H - m)) <= r) return 'scale';
+    if (x >= 0 && x <= W.W && y >= 0 && y <= W.H) return 'move';
+    return null;
+  }
+
+  function startBgDrag(mode, d, e) {
+    var W = designSize();
+    drag = {
+      bg: true, mode: mode,
+      x: d.x, y: d.y, cx: e.clientX, cy: e.clientY,
+      odx: S.bg.dx || 0, ody: S.bg.dy || 0,
+      oscale: S.bg.scale || 1,
+      // 缩放以画布中心为锚点，与渲染里的中心锚点保持一致
+      dist0: Math.max(8, Math.hypot(d.x - W.W / 2, d.y - W.H / 2)),
+      active: mode !== 'move'
+    };
+    $('#poster').classList.add('dragging');
+    try { $('#poster').setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
   }
 
   /* ---------------- 画布交互：拖动文字微调 ---------------- */
@@ -1142,7 +1294,12 @@
     var tol = 7 / k;   // 7 屏幕px 容差（折算成设计 px）
     var showV = false, showH = false;
 
-    if (drag.ov) {
+    if (drag.bg) {
+      var ub = Math.min(W.W, W.H);
+      var eff = $('#poster').__bgEff || { dx: S.bg.dx || 0, dy: S.bg.dy || 0 };
+      showV = Math.abs(eff.dx * ub) < tol;
+      showH = Math.abs(eff.dy * ub) < tol;
+    } else if (drag.ov) {
       var o = ovOf(drag.ov);
       if (o) {
         var g = ovGeom(o);
@@ -1311,9 +1468,10 @@
     if (!ovl) return;
     ovl.innerHTML = '';
     var on = false;
-    if (selOv && paintOvSel(ovl)) on = true;
+    if (bgMode && paintBgSel(ovl)) on = true;
+    else if (selOv && paintOvSel(ovl)) on = true;
 
-    if (selRoles.length > 1) {
+    if (!bgMode && selRoles.length > 1) {
       selRoles.forEach(function (r) {
         if (paintRole(ovl, r, 's', r === sel)) on = true;
       });
@@ -1322,7 +1480,7 @@
       on = true;
     }
 
-    if (hover && !isSel(hover) && paintRole(ovl, hover, 'h', false)) on = true;
+    if (!bgMode && hover && !isSel(hover) && paintRole(ovl, hover, 'h', false)) on = true;
     if (paintGuides(ovl)) on = true;
     if (paintMarquee(ovl)) on = true;
     ovl.classList.toggle('on', on);
@@ -1419,6 +1577,12 @@
       if (e.button && e.button !== 0) return;
       var d = toDesign(e);
 
+      // 0) 底图调整模式：整个画布都归底图，右下角圆点缩放、其余拖动平移
+      if (bgMode) {
+        var bm = bgHandleHit(d.x, d.y);
+        if (bm) { startBgDrag(bm, d, e); return; }
+      }
+
       // 1) 装饰贴图优先：选中状态下先查手柄，再查本体
       if (selOv) {
         var hm = ovHandleHit(d.x, d.y);
@@ -1487,6 +1651,26 @@
           return;
         }
 
+        if (drag.bg) {
+          if (!drag.active) {
+            if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
+            drag.active = true;
+            drag.x = d.x; drag.y = d.y;
+          }
+          var Wb = designSize();
+          var ub = Math.min(Wb.W, Wb.H);
+          if (drag.mode === 'move') {
+            S.bg.dx = clampNum(drag.odx + (d.x - drag.x) / ub, -1.5, 1.5, 0);
+            S.bg.dy = clampNum(drag.ody + (d.y - drag.y) / ub, -1.5, 1.5, 0);
+          } else {
+            var dist = Math.hypot(d.x - Wb.W / 2, d.y - Wb.H / 2);
+            S.bg.scale = clampNum(drag.oscale * dist / drag.dist0, 0.2, 5, 1);
+          }
+          syncBgUI();
+          refreshMain();
+          return;
+        }
+
         if (drag.ov) {
           if (!drag.active) {
             if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < 3) return;
@@ -1542,6 +1726,7 @@
         return;
       }
 
+      if (bgMode) return;    // 调整底图时不显示文字 hover 框
       var ovid = ovHit(d.x, d.y);
       var role = ovid ? null : hitTest(d.x, d.y);
       var pick = !!(role || ovid);
@@ -1595,6 +1780,7 @@
 
     cv.addEventListener('dblclick', function (e) {
       var d = toDesign(e);
+      if (bgMode) { resetBg(); return; }   // 调整模式下双击 = 底图复位
       var ovid = ovHit(d.x, d.y);
       if (ovid) {
         var o = ovOf(ovid);
@@ -1606,10 +1792,17 @@
         return;
       }
       var role = hitTest(d.x, d.y);
-      if (!role) return;
-      selectBlock(role);
-      resetPos(role);
-      toast(roleName(role) + ' 位置已复位');
+      if (role) {
+        selectBlock(role);
+        resetPos(role);
+        toast(roleName(role) + ' 位置已复位');
+        return;
+      }
+      // 空白处双击 → 快速进入底图调整
+      if (img) {
+        setBgMode(true);
+        toast('底图取景中：拖动显示原图被裁掉的部分，右下角圆点缩放、Esc 结束');
+      }
     });
   }
 
@@ -1617,6 +1810,25 @@
   function nudge(e) {
     var tag = (document.activeElement && document.activeElement.tagName) || '';
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return false;
+
+    /* 底图调整模式：方向键平移，Esc 退出 */
+    if (bgMode) {
+      if (e.key === 'Escape') { setBgMode(false); return true; }
+      var stepB = e.shiftKey ? 10 : 1, mxB = 0, myB = 0;
+      if (e.key === 'ArrowLeft') mxB = -stepB;
+      else if (e.key === 'ArrowRight') mxB = stepB;
+      else if (e.key === 'ArrowUp') myB = -stepB;
+      else if (e.key === 'ArrowDown') myB = stepB;
+      else return false;
+      e.preventDefault();
+      var Wb = designSize(), ub = Math.min(Wb.W, Wb.H);
+      S.bg.dx = clampNum((S.bg.dx || 0) + mxB / ub, -1.5, 1.5, 0);
+      S.bg.dy = clampNum((S.bg.dy || 0) + myB / ub, -1.5, 1.5, 0);
+      refresh();
+      clearTimeout(nudge.saveT);
+      nudge.saveT = setTimeout(save, 400);
+      return true;
+    }
 
     /* 装饰贴图的键盘操作 */
     if (selOv) {
@@ -1917,6 +2129,7 @@
       style: S.style,
       analysis: analysis,
       img: img,
+      bg: S.bg,
       seed: 7
     };
   }
@@ -2055,6 +2268,7 @@
     buildBlockFonts();
     bindFields();
     bindImage();
+    bindBgControls();
     bindStyleControls();
     bindBlockControls();
     bindSizeControls();
@@ -2097,6 +2311,7 @@
 
     syncHistoryUI();
     syncUI();
+    syncBgUI();
     drawMain();
     updateOverlay();
     drawThumbs();

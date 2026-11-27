@@ -57,6 +57,18 @@
       </div>
 
       <button class="btn wide ghost" id="btnDemo" type="button">用示例底图试试</button>
+
+      <div class="bgTool" id="bgTool" hidden>
+        <div class="ctl">
+          <div class="ctlLabel"><span>底图缩放</span><span class="valGroup"><output id="o-bgScale">100%</output><input type="number" id="n-bgScale" class="numBox" min="20" max="500" step="5" value="100" title="百分比，100 = 铺满画布"></span></div>
+          <input type="range" id="s-bgScale" min="20" max="500" step="1" value="100">
+        </div>
+        <div class="bgBtns">
+          <button class="btn mini ghost" id="btnBgMove" type="button" title="开启后拖动画布即可取景，显示原图被裁掉的部分；右下角圆点缩放">✥ 在画布中取景</button>
+          <button class="btn mini ghost" id="btnBgReset" type="button" title="恢复铺满并居中">复位</button>
+        </div>
+        <p class="miniTip">拖动 = 移动取景，显示原图被裁掉的部分（拖到图片边缘会停住）；右下角圆点缩放、方向键 1px 微调、Esc 结束，双击画布空白处也可进入。图片与画幅比例接近时先放大再拖，可取景范围更大；缩到 100% 以下时四周留白用柔化底图填充。</p>
+      </div>
     </section>
 
     <section class="sec">
@@ -134,7 +146,7 @@
       <div class="tplGrid" id="tplGrid"></div>
 
       <button class="btn wide ghost" id="btnResetLayout" type="button"
-        title="恢复默认画幅 3:4 / 1080×1440、居中聚焦版式、默认字体搭配与配色，并清除所有文字位移（文案、底图、装饰保留）">复位版式与画幅</button>
+        title="恢复默认画幅 3:4 / 1080×1440、居中聚焦版式、默认字体搭配与配色，并清除所有文字位移（文案、底图及其缩放位置、装饰保留）">复位版式与画幅</button>
     </section>
 
     <section class="sec">

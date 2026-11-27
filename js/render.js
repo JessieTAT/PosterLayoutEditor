@@ -424,16 +424,60 @@
     ctx.restore();
   }
 
+  /* 底图缩小/移开后露出的空隙，用同一张图柔化+压暗垫底，避免出现死黑边。
+     外扩绘制一圈再靠上层 clip 裁掉，防止高斯模糊在边缘露出透明。 */
+  function backdrop(ctx, img, x, y, w, h, blurPx) {
+    var p = Math.max(w, h) * 0.06;
+    ctx.save();
+    /* filter 的 px 是设备像素，按渲染倍率折算，缩略图才不会被糊成一片 */
+    ctx.filter = 'blur(' + Math.max(0.6, blurPx).toFixed(1) + 'px)';
+    cover(ctx, img, x - p, y - p, w + p * 2, h + p * 2);
+    ctx.filter = 'none';
+    ctx.fillStyle = 'rgba(8,8,11,0.42)';
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  /* bg = { scale, dx, dy }：scale 是相对「铺满」的倍率，dx/dy 以画布短边为单位平移。
+     变换以照片区中心为锚点，仍按 cover 裁切，所以放大 = 看局部特写、缩小 = 露边留白。 */
   function photo(ctx, P, rect, opts) {
     opts = opts || {};
     var x = rect.x, y = rect.y, w = rect.w, h = rect.h;
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-    if (P.img) {
+    if (P.img && P.img.width && P.img.height) {
+      var im = P.img;
       var pad = opts.blur ? Math.max(w, h) * 0.06 : 0;
       if (opts.blur) ctx.filter = 'blur(' + Math.max(w, h) * 0.022 + 'px)';
-      cover(ctx, P.img, x - pad, y - pad, w + pad * 2, h + pad * 2);
+      var X = x - pad, Y = y - pad, Wd = w + pad * 2, Hd = h + pad * 2;
+
+      var bg = P.bg || null;
+      var sc = bg ? Math.max(0.2, Math.min(5, Number(bg.scale) || 1)) : 1;
+      var unit = Math.min(P.w, P.h);
+      var ox = bg ? (Number(bg.dx) || 0) * unit : 0;
+      var oy = bg ? (Number(bg.dy) || 0) * unit : 0;
+
+      /* 整张图按 cover 系数绘制（不裁剪），照片区只是取景框。
+         默认居中时看到的画面和原来的 cover 完全一致；平移时露出的是源图里
+         原本被裁掉的相邻区域，而不是把裁好的一小块图搬来搬去。 */
+      var k = Math.max(Wd / im.width, Hd / im.height);
+      var dw = im.width * k * sc, dh = im.height * k * sc;
+
+      /* 图片比取景框大时，把平移限制在「刚好盖住」的范围内 —— 拖到图片边缘就停住，
+         永远不会露出白边；图片比取景框小（主动缩小）时才允许自由摆放并垫柔化底图。 */
+      var slackX = Math.max(0, (dw - Wd) / 2);
+      var slackY = Math.max(0, (dh - Hd) / 2);
+      var effX = Math.max(-slackX, Math.min(slackX, ox));
+      var effY = Math.max(-slackY, Math.min(slackY, oy));
+
+      var nx = X + Wd / 2 + effX - dw / 2;
+      var ny = Y + Hd / 2 + effY - dh / 2;
+      var covered = nx <= X + 0.5 && ny <= Y + 0.5 &&
+                    nx + dw >= X + Wd - 0.5 && ny + dh >= Y + Hd - 0.5;
+      if (!covered) backdrop(ctx, im, x, y, w, h, Math.min(w, h) * 0.016 * (P.scale || 1));
+      ctx.drawImage(im, nx, ny, dw, dh);
       if (opts.blur) ctx.filter = 'none';
+      P.__bgEff = { dx: effX / unit, dy: effY / unit, covered: covered };
     } else {
       procedural(ctx, x, y, w, h, P.seed);
     }
@@ -1178,6 +1222,8 @@
       pal: buildPalette(style, o.analysis),
       m: metrics(w, h, style),
       img: o.img || null,
+      bg: o.bg || null,
+      scale: scale,
       seed: o.seed || 7
     };
 
@@ -1204,6 +1250,8 @@
     ctx.restore();
     canvas.__blocks = BOXES;
     canvas.__bases = BASES;
+    /* 拖动到图片边缘会被收敛，把「实际生效的位移」回传给界面的居中提示线 */
+    canvas.__bgEff = P.__bgEff || { dx: 0, dy: 0, covered: true };
     /* 本版式标题的名义倍率（layout factor）：BASES.title / (基准标题字号 × titleScale)
        界面用它把「px」换算回 titleScale；标题为空时无从得知，给 0 让界面沿用上一次的值 */
     canvas.__titleF = BASES.title
