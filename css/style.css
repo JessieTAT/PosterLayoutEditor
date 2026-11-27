@@ -812,3 +812,10 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
 .ctl input[type="range"]:disabled { opacity: .38; cursor: not-allowed; }
 .ctlLabel input.numBox:disabled { opacity: .45; cursor: not-allowed; }
 .alignRow .rowLabel { min-width: 34px; }
+
+/* ---------- 撤销 / 重做 / 版式复位 ---------- */
+.topActions .iconBtn { padding: 6px 8px; min-width: 30px; }
+.iconBtn svg { display: block; }
+.btn:disabled { opacity: .32; cursor: not-allowed; }
+.btn:disabled:hover { border-color: var(--line); color: var(--muted); }
+#btnResetLayout { margin-top: 10px; }

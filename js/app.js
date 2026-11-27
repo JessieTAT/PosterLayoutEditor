@@ -49,6 +49,7 @@
   var S = loadState();
   var img = null;
   var imgName = '';
+  var imgSrcFull = '';   // 当前底图的原始 dataURL（撤销恢复时保留导出的清晰度）
   var analysis = null;
   var toastTimer = 0;
   var thumbTimer = 0;
@@ -92,19 +93,6 @@
     return base;
   }
 
-  function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({
-        ratio: S.ratio, size: S.size, lockRatio: S.lockRatio,
-        layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || '',
-        overlays: S.overlays
-      }));
-    } catch (e) {
-      if (e && /quota/i.test(e.name || '')) toast('浏览器存储空间不足，最近的改动可能没保存上');
-    }
-    syncBlocks();
-  }
-
   /* ---------------- 画幅尺寸 ----------------
      画布尺寸可自由输入；ratio 只用于高亮顶部的预设按钮（同比例即算命中） */
   var MIN_SIDE = 200, MAX_SIDE = 6000;
@@ -124,19 +112,242 @@
     S.ratio = ratioOf(S.size);
   }
 
+  function writeState() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        ratio: S.ratio, size: S.size, lockRatio: S.lockRatio,
+        layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || '',
+        overlays: S.overlays
+      }));
+    } catch (e) {
+      if (e && /quota/i.test(e.name || '')) toast('浏览器存储空间不足，最近的改动可能没保存上');
+    }
+  }
+
+  function save() {
+    writeState();
+    recordChange(true);   // 离散操作（按钮、下拉、拖完）立刻结算成一步历史
+    syncBlocks();
+  }
+
   /* 连续拖动/打字时不必每一帧都落盘：合并成一次写，手感更跟手 */
   var saveTimer = 0;
   function saveLazy(delay) {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () { saveTimer = 0; save(); }, delay || 260);
+    saveTimer = setTimeout(function () { saveTimer = 0; writeState(); }, delay || 260);
   }
   function saveNow() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    save();
+    writeState();
+    recordChange(true);
+    syncBlocks();
   }
   function flushSave() {
     if (saveTimer) saveNow();
+  }
+
+  /* ---------------- 撤销 / 重做 ----------------
+     快照式历史：所有会改状态的入口（refresh / save）都会登记；
+     连续操作（拖滑块、拖文字、打字）在 550ms 内合并成一步，避免一拖就是几十步。
+     底图 / 装饰的大字符串只保存引用，不重复拷贝。 */
+  var HIST_LIMIT = 40;
+  var hist = {
+    undo: [], redo: [],
+    committed: null, committedSig: '',
+    pendingBefore: null, pendingSig: '',
+    timer: 0, restoring: false
+  };
+
+  function fp(s) {                       // 大字符串指纹：长度 + 头尾，避免每次全量序列化
+    s = s || '';
+    return s.length + ':' + s.slice(0, 40) + ':' + s.slice(-40);
+  }
+
+  function stateSig() {
+    return JSON.stringify({
+      r: S.ratio, s: S.size, lk: S.lockRatio, L: S.layout,
+      c: S.content, st: S.style,
+      ov: S.overlays.map(function (o) {
+        return [o.id, o.cx, o.cy, o.size, o.rot, o.iw, o.ih, fp(o.src)];
+      }),
+      im: fp(S.imgData), full: fp(imgSrcFull), nm: imgName
+    });
+  }
+
+  function snap() {
+    return {
+      ratio: S.ratio,
+      size: { w: S.size.w, h: S.size.h },
+      lockRatio: S.lockRatio,
+      layout: S.layout,
+      content: Object.assign({}, S.content),
+      style: JSON.parse(JSON.stringify(S.style)),
+      imgData: S.imgData || '',
+      imgFull: imgSrcFull || '',
+      imgName: imgName || '',
+      overlays: S.overlays.map(function (o) { return Object.assign({}, o); })
+    };
+  }
+
+  function recordChange(instant) {
+    if (hist.restoring) return;
+    if (!hist.committed) { hist.committed = snap(); hist.committedSig = stateSig(); }
+    var sig = stateSig();
+    if (sig !== hist.committedSig) {
+      if (!hist.pendingBefore) {
+        hist.pendingBefore = hist.committed;   // 记下这一段操作开始前的状态
+        hist.pendingSig = hist.committedSig;
+      }
+      hist.committed = snap();
+      hist.committedSig = sig;
+    }
+    if (instant) commitSegment();
+    else {
+      clearTimeout(hist.timer);
+      hist.timer = setTimeout(commitSegment, 550);
+    }
+  }
+
+  function commitSegment() {
+    clearTimeout(hist.timer);
+    hist.timer = 0;
+    if (!hist.pendingBefore) return;
+    if (hist.pendingSig !== hist.committedSig) {   // 改了又改回去就不占一步
+      hist.undo.push(hist.pendingBefore);
+      if (hist.undo.length > HIST_LIMIT) hist.undo.shift();
+      hist.redo = [];
+    }
+    hist.pendingBefore = null;
+    syncHistoryUI();
+  }
+
+  /* 启动时的初始底图不算一步历史，把基线挪到它之后 */
+  function histRebase() {
+    clearTimeout(hist.timer);
+    hist.timer = 0;
+    hist.pendingBefore = null;
+    hist.committed = snap();
+    hist.committedSig = stateSig();
+    syncHistoryUI();
+  }
+
+  function syncHistoryUI() {
+    var u = $('#btnUndo'), r = $('#btnRedo');
+    if (u) {
+      u.disabled = !hist.undo.length;
+      u.title = '撤销 (Ctrl+Z)' + (hist.undo.length ? ' · ' + hist.undo.length + ' 步' : '');
+    }
+    if (r) {
+      r.disabled = !hist.redo.length;
+      r.title = '重做 (Ctrl+Shift+Z / Ctrl+Y)' + (hist.redo.length ? ' · ' + hist.redo.length + ' 步' : '');
+    }
+  }
+
+  function undo() {
+    commitSegment();
+    if (!hist.undo.length) { toast('没有可撤销的操作'); return; }
+    var prev = hist.undo.pop();
+    hist.redo.push(hist.committed || snap());
+    applyState(prev, '已撤销 · Ctrl+Shift+Z 重做');
+  }
+
+  function redo() {
+    commitSegment();
+    if (!hist.redo.length) { toast('没有可重做的操作'); return; }
+    var next = hist.redo.pop();
+    hist.undo.push(hist.committed || snap());
+    applyState(next, '已重做');
+  }
+
+  /* 恢复快照：图片解码异步完成前不重建界面，避免闪一下旧画面 */
+  var restoreToken = 0;
+  function applyState(s, msg) {
+    var my = ++restoreToken;      // 连续按 Ctrl+Z 时，只让最后一次恢复生效
+    hist.restoring = true;
+    var oldW = S.size.w, oldH = S.size.h;
+
+    S.ratio = s.ratio;
+    S.size = { w: s.size.w, h: s.size.h };
+    S.lockRatio = s.lockRatio;
+    S.layout = s.layout;
+    S.content = Object.assign({}, s.content);
+    S.style = JSON.parse(JSON.stringify(s.style));
+    if (!S.style.blocks) S.style.blocks = {};
+    if (!S.style.pos) S.style.pos = {};
+    S.imgData = s.imgData || '';
+    imgName = s.imgName || '';
+    S.overlays = s.overlays.map(function (o) { return Object.assign({}, o); });
+
+    if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
+    clearSel();
+
+    var left = 2;
+    function done() {
+      if (my !== restoreToken || --left > 0) return;
+      hist.committed = snap();
+      hist.committedSig = stateSig();
+      hist.pendingBefore = null;
+      syncFields();
+      syncUI();
+      syncOvList();
+      refresh();       // restoring 期间不登记历史
+      writeState();
+      syncHistoryUI();
+      hist.restoring = false;
+      toast(msg);
+    }
+    restoreBaseImage(s, done);
+    ensureOvImgs(done);
+  }
+
+  function restoreBaseImage(s, cb) {
+    var want = s.imgData || '';
+    if (!want) {
+      img = null; imgName = ''; imgSrcFull = ''; analysis = null;
+      $('#dropEmpty').hidden = false;
+      $('#dropFilled').hidden = true;
+      $('#imgMeta').textContent = '未选择';
+      cb();
+      return;
+    }
+    var full = s.imgFull || want;
+    if (img && imgSrcFull === full) { cb(); return; }   // 同一张图，不重新解码
+    loadImage(full, s.imgName || '底图', true, false, cb);
+  }
+
+  function ensureOvImgs(cb) {
+    var left = 0;
+    S.overlays.forEach(function (o) {
+      var cur = ovImgs[o.id];
+      if (cur && cur.__src === o.src) return;
+      var im = new Image();
+      im.__src = o.src;
+      ovImgs[o.id] = im;
+      left++;
+      im.onload = im.onerror = function () { if (--left === 0) cb(); };
+      im.src = o.src;
+    });
+    if (!left) cb();
+  }
+
+  /* 复位版式：回到出厂画幅 / 版式 / 风格，清掉文字位移；
+     文案、底图、装饰、分块字体颜色都保留；这一步本身也能被 Ctrl+Z 撤销 */
+  function resetLayout() {
+    commitSegment();
+    var d = DEFAULTS;
+    var oldW = S.size.w, oldH = S.size.h;
+    S.size = { w: d.size.w, h: d.size.h };
+    S.ratio = d.ratio;
+    S.lockRatio = d.lockRatio;
+    S.layout = d.layout;
+    ['font', 'titleScale', 'lineHeight', 'letterSpacing', 'mask', 'maskStrength',
+     'grain', 'tone', 'accent', 'padding'].forEach(function (k) { S.style[k] = d.style[k]; });
+    S.style.pos = {};
+    if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
+    clearSel();
+    syncUI(); refresh(); save();
+    toast('已复位：3:4 · 1080×1440 · 居中聚焦 · 默认字体配色，文字位移已清除');
   }
 
   /* ---------------- 小工具 ---------------- */
@@ -456,6 +667,7 @@
 
   function loadOvImg(o, cb) {
     var im = new Image();
+    im.__src = o.src;
     im.onload = function () {
       ovImgs[o.id] = im;
       if (cb) cb();
@@ -664,17 +876,28 @@
   }
 
   /* ---------------- 文案输入 ---------------- */
+  var FIELD_MAP = [['#f-kicker', 'kicker'], ['#f-title', 'title'], ['#f-sub', 'sub'],
+                   ['#f-body', 'body'], ['#f-footer', 'footer']];
+
+  /* 撤销后把输入框的值与状态重新对齐 */
+  function syncFields() {
+    FIELD_MAP.forEach(function (pair) {
+      var el = $(pair[0]);
+      if (el) el.value = S.content[pair[1]] || '';
+    });
+    countTitle();
+  }
+
   function bindFields() {
-    [['#f-kicker', 'kicker'], ['#f-title', 'title'], ['#f-sub', 'sub'], ['#f-body', 'body'], ['#f-footer', 'footer']]
-      .forEach(function (pair) {
-        var el = $(pair[0]);
-        el.value = S.content[pair[1]] || '';
-        el.addEventListener('input', function () {
-          S.content[pair[1]] = el.value;
-          countTitle();
-          refresh(); saveLazy();
-        });
+    FIELD_MAP.forEach(function (pair) {
+      var el = $(pair[0]);
+      el.value = S.content[pair[1]] || '';
+      el.addEventListener('input', function () {
+        S.content[pair[1]] = el.value;
+        countTitle();
+        refresh(); saveLazy();
       });
+    });
     countTitle();
   }
 
@@ -726,7 +949,7 @@
     $('#btnReplace').addEventListener('click', function (e) { e.stopPropagation(); input.click(); });
     $('#btnClearImg').addEventListener('click', function (e) {
       e.stopPropagation();
-      img = null; imgName = ''; analysis = null; S.imgData = '';
+      img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
       $('#dropEmpty').hidden = false;
       $('#dropFilled').hidden = true;
       $('#imgMeta').textContent = '未选择';
@@ -748,11 +971,13 @@
     r.readAsDataURL(file);
   }
 
-  function loadImage(src, name, silent) {
+  /* boot：启动时的初始底图，只重设历史基线、不算一步可撤销操作 */
+  function loadImage(src, name, silent, boot, onDone) {
     var im = new Image();
     im.onload = function () {
       img = im;
       imgName = name || '底图';
+      imgSrcFull = src;
       analysis = PL.analyze(im);
 
       $('#thumb').src = src;
@@ -765,8 +990,20 @@
       var switched = silent ? '' : autoTone();
       refresh();
       if (switched) toast(switched);
+
+      // 上传/换图以前不会主动落盘，下一次操作才顺带保存；这里补上
+      if (!silent) {
+        if (boot) { writeState(); syncBlocks(); }
+        else save();
+      }
+      if (boot) histRebase();
+      if (onDone) onDone();
     };
-    im.onerror = function () { toast('图片读取失败，换一张试试'); };
+    im.onerror = function () {
+      toast('图片读取失败，换一张试试');
+      if (boot) histRebase();
+      if (onDone) onDone();
+    };
     im.src = src;
   }
 
@@ -1751,6 +1988,7 @@
   }
 
   function refresh() {
+    recordChange(false);   // 兜底：任何改动都会重绘，这里统一登记历史
     refreshMain();
     clearTimeout(thumbTimer);
     thumbTimer = setTimeout(drawThumbs, 160);
@@ -1832,20 +2070,32 @@
 
     $('#btnShuffle').addEventListener('click', shuffle);
     $('#btnExport').addEventListener('click', exportPNG);
+    $('#btnUndo').addEventListener('click', undo);
+    $('#btnRedo').addEventListener('click', redo);
+    $('#btnResetLayout').addEventListener('click', resetLayout);
     // 关页面/切后台时把没落盘的改动补上
     window.addEventListener('pagehide', flushSave);
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) flushSave();
     });
     document.addEventListener('keydown', function (e) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+      var mod = e.ctrlKey || e.metaKey;
+      var k = (e.key || '').toLowerCase();
+      if (mod && k === 'z') {
+        var ae = document.activeElement;
+        var tag = (ae && ae.tagName) || '';
+        // 文案输入框里交给浏览器原生撤销（撤销刚打的字），不接管
+        if (tag === 'TEXTAREA' || (tag === 'INPUT' && (ae.type === 'text' || !ae.type))) return;
         e.preventDefault();
-        exportPNG();
+        if (e.shiftKey) redo(); else undo();
         return;
       }
+      if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+      if (mod && k === 'e') { e.preventDefault(); exportPNG(); return; }
       nudge(e);
     });
 
+    syncHistoryUI();
     syncUI();
     drawMain();
     updateOverlay();
@@ -1853,10 +2103,10 @@
 
     // 恢复上次的底图；首次访问给一张示例图，直接能看到效果
     if (S.imgData) {
-      loadImage(S.imgData, '上次使用的底图', true);
+      loadImage(S.imgData, '上次使用的底图', true, true);
     } else if (!S._restored) {
       var url = PL.makeSample(37, 900, 1100, 0);
-      loadImage(url, '示例底图 #37');
+      loadImage(url, '示例底图 #37', false, true);
     }
 
     var t = 0;

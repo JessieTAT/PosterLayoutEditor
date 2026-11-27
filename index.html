@@ -17,6 +17,12 @@
     </div>
     <div class="ratios" id="ratioPills"></div>
     <div class="topActions">
+      <button class="btn ghost iconBtn" id="btnUndo" type="button" title="撤销 (Ctrl+Z)" disabled>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 4 2.5 7.5 6 11M2.5 7.5h6.2a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="btn ghost iconBtn" id="btnRedo" type="button" title="重做 (Ctrl+Shift+Z / Ctrl+Y)" disabled>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 4l3.5 3.5L10 11M13.5 7.5H7.3a4 4 0 0 0 0 8H9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button class="btn ghost" id="btnShuffle" title="随机换一套版式与配色">
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4.5h3l3 7h4M12 11.5l1.8-1.8M12 11.5L13.8 9.7M2 11.5h3l1.4-3.2M9.4 5.2 10.4 4.5h3M12 4.5l1.8 1.8M12 4.5l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
         一键换版
@@ -126,6 +132,9 @@
       </div>
 
       <div class="tplGrid" id="tplGrid"></div>
+
+      <button class="btn wide ghost" id="btnResetLayout" type="button"
+        title="恢复默认画幅 3:4 / 1080×1440、居中聚焦版式、默认字体搭配与配色，并清除所有文字位移（文案、底图、装饰保留）">复位版式与画幅</button>
     </section>
 
     <section class="sec">
