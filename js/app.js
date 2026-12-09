@@ -62,6 +62,17 @@
     { id: 'none', name: '无' }
   ];
 
+  /* 存档里的 style 数值字段逐个校验：字符串/number 混用会让 render 算出 NaN，
+     进而让 createLinearGradient 抛异常、整个画面画不出来 */
+  var STYLE_NUM = {
+    titleScale: [0.4, 1.6, 1],
+    lineHeight: [0.95, 2, 1.4],
+    letterSpacing: [0, 14, 0],
+    maskStrength: [0, 1, 0.62],
+    padding: [0.5, 3, 1]
+  };
+  var STYLE_STR = { font: 1, mask: 1, tone: 1, accent: 1 };
+
   var S = loadState();
   var img = null;
   var imgName = '';
@@ -95,7 +106,18 @@
         if (typeof saved.content[k] === 'string') base.content[k] = saved.content[k];
       });
       if (saved.style) Object.keys(base.style).forEach(function (k) {
-        if (saved.style[k] !== undefined && saved.style[k] !== null) base.style[k] = saved.style[k];
+        var v = saved.style[k];
+        if (v === undefined || v === null) return;
+        if (STYLE_NUM[k]) {
+          var rg = STYLE_NUM[k];
+          base.style[k] = clampNum(v, rg[0], rg[1], rg[2]);
+        } else if (STYLE_STR[k]) {
+          if (typeof v === 'string') base.style[k] = v;
+        } else if (k === 'grain') {
+          if (typeof v === 'boolean') base.style[k] = v;
+        } else if (k === 'blocks' || k === 'pos') {
+          if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
+        }
       });
       if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
       if (Array.isArray(saved.overlays)) {
@@ -1978,11 +2000,15 @@
     var wEl = $('#n-w'), hEl = $('#n-h'), lk = $('#btnLock');
     if (!wEl || !hEl) return;
 
+    // 锁定比例的输入基准固定在「本轮编辑开始时的尺寸」，不能用已经改过的
+    // designSize()，否则逐字输入时比例会跟着上一次的结果漂移。
+    var lockBase = null;
+    var beginEdit = function () { lockBase = designSize(); };
     var apply = function (src) {
       var w = parseFloat(wEl.value), h = parseFloat(hEl.value);
       if (isNaN(w) || isNaN(h)) return;
       if (S.lockRatio) {
-        var cur = designSize();               // 以"上一次生效的尺寸"为比例基准
+        var cur = lockBase || designSize();
         if (src === 'w') h = w * cur.H / cur.W;
         else w = h * cur.W / cur.H;
       }
@@ -1991,11 +2017,13 @@
       syncUI(); refresh(); saveLazy();
     };
 
+    wEl.addEventListener('focus', beginEdit);
+    hEl.addEventListener('focus', beginEdit);
     wEl.addEventListener('input', function () { apply('w'); });
     hEl.addEventListener('input', function () { apply('h'); });
     [wEl, hEl].forEach(function (el) {
       el.addEventListener('change', saveNow);
-      el.addEventListener('blur', function () { syncUI(); saveNow(); });
+      el.addEventListener('blur', function () { lockBase = null; syncUI(); saveNow(); });
     });
 
     if (lk) {
@@ -2298,8 +2326,8 @@
       if (mod && k === 'z') {
         var ae = document.activeElement;
         var tag = (ae && ae.tagName) || '';
-        // 文案输入框里交给浏览器原生撤销（撤销刚打的字），不接管
-        if (tag === 'TEXTAREA' || (tag === 'INPUT' && (ae.type === 'text' || !ae.type))) return;
+        // 输入框里交给浏览器原生撤销（撤销刚打的字/数字），不接管全局历史
+        if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
         e.preventDefault();
         if (e.shiftKey) redo(); else undo();
         return;

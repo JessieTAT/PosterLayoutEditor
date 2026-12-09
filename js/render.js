@@ -66,8 +66,28 @@
     return 'hsl(' + ((h % 360) + 360) % 360 + ',' + Math.round(s * 100) + '%,' + Math.round(l * 100) + '%)';
   }
 
+  function hslToRgb(h, s, l) {
+    h = ((h % 360) + 360) % 360 / 360;
+    s = clamp(s, 0, 1); l = clamp(l, 0, 1);
+    if (!s) { var v = Math.round(l * 255); return [v, v, v]; }
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    var p = 2 * l - q;
+    function hue(t) {
+      if (t < 0) t += 1; if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    }
+    return [Math.round(hue(h + 1 / 3) * 255), Math.round(hue(h) * 255), Math.round(hue(h - 1 / 3) * 255)];
+  }
+
   function hexToRgb(hex) {
-    hex = String(hex || '').replace('#', '');
+    hex = String(hex || '').trim();
+    // buildPalette 生成的 accent 是 hsl(...) 字符串；hexA() 也走这里，必须能解析
+    var m = /^hsl\(\s*([-\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)$/i.exec(hex);
+    if (m) return hslToRgb(parseFloat(m[1]), parseFloat(m[2]) / 100, parseFloat(m[3]) / 100);
+    hex = hex.replace('#', '');
     if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
     var n = parseInt(hex, 16);
     if (isNaN(n)) return [255, 90, 60];
@@ -212,10 +232,28 @@
       var pl = [];
       var line = '';
       for (var t = 0; t < toks.length; t++) {
-        var test = line + toks[t];
+        var tok = toks[t];
+        /* 无空格长串（URL、编号）整块比可用宽度还宽时按字符切行，
+           否则它会作为一个不可断的 token 撑出画布 */
+        if (tok !== ' ' && ctx.measureText(tok).width > maxW) {
+          if (line) { pl.push(line.replace(/\s+$/, '')); line = ''; }
+          var chunk = '';
+          for (var ci = 0; ci < tok.length; ci++) {
+            var tc = chunk + tok.charAt(ci);
+            if (chunk && ctx.measureText(tc).width > maxW) {
+              pl.push(chunk);
+              chunk = tok.charAt(ci);
+            } else {
+              chunk = tc;
+            }
+          }
+          if (chunk) pl.push(chunk);
+          continue;
+        }
+        var test = line + tok;
         if (line && ctx.measureText(test).width > maxW) {
           pl.push(line.replace(/\s+$/, ''));
-          line = toks[t] === ' ' ? '' : toks[t];
+          line = tok === ' ' ? '' : tok;
         } else {
           line = test;
         }
@@ -325,6 +363,9 @@
     var mod = modOf(o.role);
     var lo = o.size * 0.26 / (mod && mod.scale > 1 ? mod.scale : 1);
     var hi = o.size;
+    // 先登记版式名义字号：下面二分搜索第一次用的是下界 lo，
+    // 若让 makeBlock 记下它，标题 px 换算会被污染成 0.26 倍。
+    if (o.role && !(o.role in BASES)) BASES[o.role] = o.size;
     var best = makeBlock(ctx, reflow(o, lo));
     var guard = 0;
     while (hi - lo > 0.6 && guard < 13) {
