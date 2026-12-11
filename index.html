@@ -23,6 +23,10 @@
       <button class="btn ghost iconBtn" id="btnRedo" type="button" title="重做 (Ctrl+Shift+Z / Ctrl+Y)" disabled>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 4l3.5 3.5L10 11M13.5 7.5H7.3a4 4 0 0 0 0 8H9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+      <button class="btn ghost" id="btnAdvice" title="根据底图和文案给出三套排版建议">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.6a4.4 4.4 0 0 1 2.6 7.9c.6.5 1 1.2 1 2H4.4c0-.8.4-1.5 1-2A4.4 4.4 0 0 1 8 1.6ZM6 13.6h4M6.5 15h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        智能建议
+      </button>
       <button class="btn ghost" id="btnShuffle" title="随机换一套版式与配色">
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4.5h3l3 7h4M12 11.5l1.8-1.8M12 11.5L13.8 9.7M2 11.5h3l1.4-3.2M9.4 5.2 10.4 4.5h3M12 4.5l1.8 1.8M12 4.5l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
         一键换版
@@ -108,6 +112,12 @@
       <p class="miniTip">上传后自动放进画布。点击装饰选中：拖动移动，右下角圆点缩放，顶部圆点旋转（Shift 吸附 15°），Delete 删除，双击取消旋转。</p>
     </section>
 
+    <section class="sec">
+      <div class="secHead"><h3>元素</h3><span class="hint">底图除外 · 可隐藏 / 删除</span></div>
+      <div class="elemList" id="elemList"></div>
+      <p class="miniTip">隐藏只从版式移除，装饰仍保留；装饰的 × 才是删除。文字请到文案设置里清空。</p>
+    </section>
+
     <p class="tip">提示：标题越长，程序会自动缩放字号以保证不出血、不压字。</p>
   </aside>
 
@@ -116,6 +126,17 @@
     <div class="canvasWrap">
       <canvas id="poster"></canvas>
       <div class="ovl" id="ovl"></div>
+    </div>
+    <div class="advPanel" id="advPanel" hidden>
+      <div class="advHead">
+        <span>智能建议 · 选一套应用</span>
+        <div class="advHeadBtns">
+          <button class="btn mini ghost" id="btnAdvMore" type="button">换一批</button>
+          <button class="btn mini ghost" id="btnAdvClose" type="button" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div class="advCards" id="advCards"></div>
+      <p class="miniTip">应用后可用 Ctrl+Z 撤销。文案、底图、装饰与手动微调都会保留。</p>
     </div>
     <div class="stageBar">
       <div class="stageInfo" id="sizeInfo"></div>
@@ -262,6 +283,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="js/render.js"></script>
+<script src="js/advisor.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

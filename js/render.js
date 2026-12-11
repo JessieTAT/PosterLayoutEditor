@@ -112,21 +112,48 @@
     var g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(img, 0, 0, N, N);
     var d;
-    try { d = g.getImageData(0, 0, N, N).data; } catch (e) { return { accent: '#ff5a3c', lum: 0.5 }; }
+    try { d = g.getImageData(0, 0, N, N).data; } catch (e) {
+      return { accent: '#ff5a3c', lum: 0.5, detail: 0, grid: [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]] };
+    }
 
     var bins = [];
     for (var i = 0; i < 12; i++) bins.push({ w: 0, r: 0, g: 0, b: 0 });
 
-    var sr = 0, sg = 0, sb = 0, count = N * N;
-    for (var p = 0; p < d.length; p += 4) {
+    /* 排版建议用的两个特征，和取色共用这一份像素，不额外缩放。
+       L = 每像素亮度；detail = 相邻像素亮度差均值（0-1，越高越花）；
+       grid = 3×3 分区平均明度，用来判断文字放画面哪一侧。 */
+    var count = N * N;
+    var L = new Float32Array(count);
+    var sr = 0, sg = 0, sb = 0;
+    for (var p = 0, pi = 0; p < d.length; p += 4, pi++) {
       var R = d[p], G = d[p + 1], B = d[p + 2];
       sr += R; sg += G; sb += B;
+      L[pi] = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255;
       var hsl = rgbToHsl(R, G, B);
       if (hsl[1] > 0.16 && hsl[2] > 0.12 && hsl[2] < 0.88) {
         var k = Math.floor(hsl[0] / 30) % 12;
         var w = hsl[1] * (1 - Math.abs(hsl[2] - 0.5) * 1.2);
         bins[k].w += w; bins[k].r += R * w; bins[k].g += G * w; bins[k].b += B * w;
       }
+    }
+    var dsum = 0, dn = 0;
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      var li = y * N + x;
+      if (x + 1 < N) { dsum += Math.abs(L[li] - L[li + 1]); dn++; }
+      if (y + 1 < N) { dsum += Math.abs(L[li] - L[li + N]); dn++; }
+    }
+    var detail = dsum / dn;
+    var cell = N / 3;
+    var grid = [];
+    for (var gy = 0; gy < 3; gy++) {
+      var row = [];
+      for (var gx = 0; gx < 3; gx++) {
+        var gs = 0, gn = 0;
+        for (var yy = Math.floor(gy * cell); yy < Math.floor((gy + 1) * cell); yy++)
+          for (var xx = Math.floor(gx * cell); xx < Math.floor((gx + 1) * cell); xx++) { gs += L[yy * N + xx]; gn++; }
+        row.push(+(gs / gn).toFixed(3));
+      }
+      grid.push(row);
     }
 
     var top = bins[0];
@@ -147,7 +174,7 @@
     accent = hslCss(ah[0], s2, l2);
 
     var lum = (0.2126 * (sr / count) + 0.7152 * (sg / count) + 0.0722 * (sb / count)) / 255;
-    return { accent: accent, accentHsl: [ah[0], s2, l2], lum: lum };
+    return { accent: accent, accentHsl: [ah[0], s2, l2], lum: lum, detail: detail, grid: grid };
   }
 
   /* ---------------- 画布纹理（颗粒） ---------------- */
@@ -380,6 +407,8 @@
 
   function paint(ctx, b, x, y, color) {
     if (!b || !b.lines.length) return;
+    // 元素清单里隐藏的文字块：不画也不登记命中框
+    if (b.role && MODS[b.role] && MODS[b.role].hidden) return;
 
     // 分块手动颜色：blockOf(role).color 覆盖版式给的默认色
     var modC = b.role && MODS[b.role] && MODS[b.role].color;
@@ -407,7 +436,8 @@
         role: b.role, x: left, y: y,
         w: Math.max(b.width, 1),
         h: Math.max(b.lines.length * b.lh, 1),  // 分栏时 b.height 是整块高度，这里按实际行数算
-        size: b.size, lines: b.lines.length
+        size: b.size, lines: b.lines.length,
+        color: color   // 实际画出来的颜色，供界面色块读取
       });
     }
   }
@@ -602,22 +632,15 @@
 
   function buildPalette(style, an) {
     var light = style.tone !== 'dark';
-    var hsl;
-    if (style.accent) hsl = rgbToHsl.apply(null, hexToRgb(style.accent));
-    else if (an && an.accentHsl) hsl = an.accentHsl;
-    else hsl = [12, 0.85, 0.6];
-
-    // 强调色要能当"文字色"用：夹到与文字明暗同侧的安全区间
-    var h0 = hsl[0];
-    var s0 = clamp(hsl[1], 0.32, 0.92);
-    var l0 = light ? clamp(hsl[2], 0.62, 0.8) : clamp(hsl[2], 0.28, 0.46);
-
+    // 强调色直接用用户看到的值：手动取色是 hex，自动取色是 analyze() 产出的 hsl 字符串。
+    // analyze() 取色时已把它夹到中明度区间；这里再按 tone 夹一次只会让画布颜色和输入框对不上。
+    var accent = style.accent || (an && an.accent) || '#ff5a3c';
     var ink = light ? '#f8f6f1' : '#121214';
     return {
       ink: ink,
       ink2: hexA(ink, light ? 0.76 : 0.7),
       ink3: hexA(ink, light ? 0.54 : 0.5),
-      accent: hslCss(h0, s0, l0),
+      accent: accent,
       panel: light ? '#0b0b0d' : '#f2efe6'
     };
   }
@@ -717,8 +740,10 @@
         if (k) {
           // 小装饰线
           var lw = Math.max(24, m.m * 0.28);
-          ctx.fillStyle = pal.accent;
-          ctx.fillRect(cx - lw / 2, y - m.gapS * 0.9, lw, Math.max(2, w * 0.0035));
+          if (!s.decorOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(cx - lw / 2, y - m.gapS * 0.9, lw, Math.max(2, w * 0.0035));
+          }
           paint(ctx, k, cx, y, pal.accent);
           y += k.height + m.gapS;
         }
@@ -770,8 +795,10 @@
 
         ctx.fillStyle = pal.panel;
         ctx.fillRect(0, bandY, w, bandH);
-        ctx.fillStyle = pal.accent;
-        ctx.fillRect(0, bandY, w, Math.max(3, w * 0.005));
+        if (!s.decorOff) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(0, bandY, w, Math.max(3, w * 0.005));
+        }
 
         var y = bandY + padY;
         if (k) { paint(ctx, k, padX, y, pal.accent); y += k.height + m.gapS * 0.9; }
@@ -825,8 +852,10 @@
         var y = (h - total) / 2;
         // 强调方块
         var sq = Math.max(14, m.m * 0.16);
-        ctx.fillStyle = pal.accent;
-        ctx.fillRect(padX, y - sq - m.gapM * 0.7, sq, sq);
+        if (!s.decorOff) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(padX, y - sq - m.gapM * 0.7, sq, sq);
+        }
 
         if (k) { paint(ctx, k, padX, y, pal.accent); y += k.height + m.gapM * 0.8; }
         if (t) { paint(ctx, t, padX, y, pal.ink); y += t.height; }
@@ -834,8 +863,10 @@
         if (bd) { y += m.gapM * 1.1; paint(ctx, bd, padX, y, pal.ink3); }
 
         if (ft) {
-          ctx.fillStyle = pal.accent;
-          ctx.fillRect(padX, h - m.m * 0.95, maxW * 0.24, Math.max(2, w * 0.0028));
+          if (!s.decorOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(padX, h - m.m * 0.95, maxW * 0.24, Math.max(2, w * 0.0028));
+          }
           paint(ctx, ft, padX, h - m.m * 0.62, pal.ink3);
         }
       }
@@ -956,8 +987,10 @@
         if (bd) {
           paint(ctx, bd, padX, yBody - bd.height, pal.ink2);
           // 强调线
-          ctx.fillStyle = pal.accent;
-          ctx.fillRect(padX, yBody - bd.height - m.gapS * 1.2 - Math.max(3, w * 0.005), Math.max(40, m.m * 0.5), Math.max(3, w * 0.005));
+          if (!s.decorOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(padX, yBody - bd.height - m.gapS * 1.2 - Math.max(3, w * 0.005), Math.max(40, m.m * 0.5), Math.max(3, w * 0.005));
+          }
           yBody = yBody - bd.height - m.gapS * 1.2 - Math.max(3, w * 0.005);
         }
 
@@ -968,8 +1001,10 @@
         if (t) paint(ctx, t, padX, titleTop, pal.ink);
         if (k) {
           var kY = titleTop - m.gapM - k.height;
-          ctx.fillStyle = pal.accent;
-          ctx.fillRect(padX, kY - m.gapS * 1.1, Math.max(20, m.m * 0.22), Math.max(2, w * 0.003));
+          if (!s.decorOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(padX, kY - m.gapS * 1.1, Math.max(20, m.m * 0.22), Math.max(2, w * 0.003));
+          }
           paint(ctx, k, padX, kY, pal.ink2);
         }
 
@@ -1048,9 +1083,11 @@
         if (bd) { if (hasHead) y += gapBS; paint(ctx, bd, AX, y, pal.ink3); }
 
         // 内边框
-        ctx.strokeStyle = pal.ink3;
-        ctx.lineWidth = Math.max(1, w * 0.0012);
-        ctx.strokeRect(m.m * 0.34, m.m * 0.34, w - m.m * 0.68, h - m.m * 0.68);
+        if (!s.decorOff) {
+          ctx.strokeStyle = pal.ink3;
+          ctx.lineWidth = Math.max(1, w * 0.0012);
+          ctx.strokeRect(m.m * 0.34, m.m * 0.34, w - m.m * 0.68, h - m.m * 0.68);
+        }
       }
     },
 
@@ -1072,7 +1109,8 @@
           ctx.fillRect(0, 0, w, h);
         }
 
-        var fi = festFrame(ctx, pal, w, h, m.m * 0.38, Math.max(1.4, w * 0.002));
+        var fi = s.decorOff ? m.m * 0.38 + Math.max(3, Math.max(1.4, w * 0.002) * 2.4)
+                            : festFrame(ctx, pal, w, h, m.m * 0.38, Math.max(1.4, w * 0.002));
         var maxW = w - fi * 2 - m.m;
 
         // 顶部眉标（居中，两侧饰线）
@@ -1083,12 +1121,14 @@
           var ky = titleTop + k.height / 2;
           var halfW = Math.min(maxW * 0.36, k.width / 2 + m.m * 0.35);
           var lw2 = Math.max(16, (maxW * 0.5 - halfW) * 0.42);
-          ctx.strokeStyle = hexA(pal.accent, 0.8);
-          ctx.lineWidth = Math.max(1, w * 0.0012);
-          ctx.beginPath();
-          ctx.moveTo(w / 2 - halfW - lw2, ky); ctx.lineTo(w / 2 - halfW, ky);
-          ctx.moveTo(w / 2 + halfW, ky); ctx.lineTo(w / 2 + halfW + lw2, ky);
-          ctx.stroke();
+          if (!s.decorOff) {
+            ctx.strokeStyle = hexA(pal.accent, 0.8);
+            ctx.lineWidth = Math.max(1, w * 0.0012);
+            ctx.beginPath();
+            ctx.moveTo(w / 2 - halfW - lw2, ky); ctx.lineTo(w / 2 - halfW, ky);
+            ctx.moveTo(w / 2 + halfW, ky); ctx.lineTo(w / 2 + halfW + lw2, ky);
+            ctx.stroke();
+          }
           titleTop += k.height + m.gapM;
         }
 
@@ -1123,7 +1163,7 @@
           if (ft) {
             var sd = Math.min(vt * 1.12, m.title * 0.8);
             var lastC = rightC - (cols - 1) * (vt + colGap);
-            sealStamp(ctx, P, lastC - sd / 2, titleTop + titleH + m.gapS * 0.7, sd, c.footer);
+            if (!s.decorOff && !s.sealOff) sealStamp(ctx, P, lastC - sd / 2, titleTop + titleH + m.gapS * 0.7, sd, c.footer);
           }
         }
 
@@ -1142,7 +1182,8 @@
         var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, pal = P.pal, f = P.fonts;
         ctx.fillStyle = pal.panel;
         ctx.fillRect(0, 0, w, h);
-        var fi = festFrame(ctx, pal, w, h, m.m * 0.34, Math.max(1.2, w * 0.0016));
+        var fi = s.decorOff ? m.m * 0.34 + Math.max(3, Math.max(1.2, w * 0.0016) * 2.4)
+                            : festFrame(ctx, pal, w, h, m.m * 0.34, Math.max(1.2, w * 0.0016));
         var padX = m.m * 0.9;
         var maxW = w - padX * 2;
 
@@ -1151,9 +1192,11 @@
         if (c.kicker) {
           var kb = makeBlock(ctx, { role: 'kicker', text: c.kicker, size: m.kicker * 0.92, weight: f.kickerWeight, family: f.kicker, ls: m.kicker * 0.34, maxW: w * 0.55, align: 'center' });
           var bw = kb.width + kb.size * 2.1, bh = kb.height + kb.size * 0.6;
-          ctx.strokeStyle = pal.accent;
-          ctx.lineWidth = Math.max(1, w * 0.0014);
-          ctx.strokeRect((w - bw) / 2, topY, bw, bh);
+          if (!s.decorOff) {
+            ctx.strokeStyle = pal.accent;
+            ctx.lineWidth = Math.max(1, w * 0.0014);
+            ctx.strokeRect((w - bw) / 2, topY, bw, bh);
+          }
           paint(ctx, kb, w / 2, topY + (bh - kb.height) / 2, pal.accent);
           topY += bh + m.m * 0.45;
         }
@@ -1198,7 +1241,7 @@
           if (ft) {
             var sd = Math.min(t.height * 0.55, m.title * 0.5);
             var sx = w / 2 + t.width / 2 + m.gapS * 1.2;
-            if (sx + sd < w - fi - m.m * 0.2) sealStamp(ctx, P, sx, y + t.height - sd, sd, c.footer);
+            if (!s.decorOff && !s.sealOff && sx + sd < w - fi - m.m * 0.2) sealStamp(ctx, P, sx, y + t.height - sd, sd, c.footer);
           }
           y += t.height;
         }
@@ -1207,18 +1250,20 @@
           var dy = y + divH / 2;
           var dw = Math.max(30, m.m * 0.5);
           var r0 = Math.max(3, m.sub * 0.24);
-          ctx.strokeStyle = hexA(pal.accent, 0.85);
-          ctx.lineWidth = Math.max(1, w * 0.0012);
-          ctx.beginPath();
-          ctx.moveTo(w / 2 - dw, dy); ctx.lineTo(w / 2 - r0 * 2.2, dy);
-          ctx.moveTo(w / 2 + r0 * 2.2, dy); ctx.lineTo(w / 2 + dw, dy);
-          ctx.stroke();
-          ctx.save();
-          ctx.translate(w / 2, dy);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = pal.accent;
-          ctx.fillRect(-r0, -r0, r0 * 2, r0 * 2);
-          ctx.restore();
+          if (!s.decorOff) {
+            ctx.strokeStyle = hexA(pal.accent, 0.85);
+            ctx.lineWidth = Math.max(1, w * 0.0012);
+            ctx.beginPath();
+            ctx.moveTo(w / 2 - dw, dy); ctx.lineTo(w / 2 - r0 * 2.2, dy);
+            ctx.moveTo(w / 2 + r0 * 2.2, dy); ctx.lineTo(w / 2 + dw, dy);
+            ctx.stroke();
+            ctx.save();
+            ctx.translate(w / 2, dy);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(-r0, -r0, r0 * 2, r0 * 2);
+            ctx.restore();
+          }
           y += divH;
         }
         if (sub) { y += m.gapS; paint(ctx, sub, w / 2, y, pal.ink2); y += sub.height; }
@@ -1291,6 +1336,7 @@
     ctx.restore();
     canvas.__blocks = BOXES;
     canvas.__bases = BASES;
+    canvas.__palette = P.pal;
     /* 拖动到图片边缘会被收敛，把「实际生效的位移」回传给界面的居中提示线 */
     canvas.__bgEff = P.__bgEff || { dx: 0, dy: 0, covered: true };
     /* 本版式标题的名义倍率（layout factor）：BASES.title / (基准标题字号 × titleScale)
@@ -1330,6 +1376,7 @@
     TEMPLATES: TEMPLATES,
     ORDER: ORDER,
     render: render,
+    buildPalette: buildPalette,
     analyze: analyze,
     makeSample: makeSample
   };

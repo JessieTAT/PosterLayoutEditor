@@ -31,7 +31,9 @@
       tone: 'light',
       accent: '',
       padding: 1,
-      blocks: {},   // 分块样式：{ title: { font, scale } }，跟着文案走
+      decorOff: false,  // 隐藏版式自带的装饰线 / 框
+      sealOff: false,   // 单独隐藏节日版式的印章
+      blocks: {},   // 分块样式：{ title: { font, scale, hidden } }，跟着文案走
       pos: {}       // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
     },
     overlays: [],   // 装饰贴图：{ id, src, iw, ih, cx, cy, size, rot }
@@ -113,7 +115,7 @@
           base.style[k] = clampNum(v, rg[0], rg[1], rg[2]);
         } else if (STYLE_STR[k]) {
           if (typeof v === 'string') base.style[k] = v;
-        } else if (k === 'grain') {
+        } else if (k === 'grain' || k === 'decorOff' || k === 'sealOff') {
           if (typeof v === 'boolean') base.style[k] = v;
         } else if (k === 'blocks' || k === 'pos') {
           if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
@@ -595,6 +597,15 @@
     if (o && !Object.keys(o).length) delete list[key];
   }
 
+  /* 换图/应用建议时清掉所有分块手动色，让文字跟随新 tone 重算。
+     只删 color 字段，保留字体、字号、位移等其它分块设置。 */
+  function clearBlockColors() {
+    Object.keys(S.style.blocks).forEach(function (role) {
+      delete S.style.blocks[role].color;
+      tidy(S.style.blocks, role);
+    });
+  }
+
   function buildBlockChips() {
     var box = $('#blockChips');
     PL.ROLES.forEach(function (r) {
@@ -664,7 +675,7 @@
 
   /* 传给渲染引擎的装饰列表（贴上已加载的 Image 对象） */
   function ovRenderList() {
-    return S.overlays.map(function (o) {
+    return S.overlays.filter(function (o) { return !o.hidden; }).map(function (o) {
       return { cx: o.cx, cy: o.cy, size: o.size, rot: o.rot, img: ovImgs[o.id] };
     });
   }
@@ -679,6 +690,7 @@
   function ovHit(x, y) {
     for (var i = S.overlays.length - 1; i >= 0; i--) {   // 数组靠后的画在上层，先命中
       var o = S.overlays[i];
+      if (o.hidden) continue;
       var g = ovGeom(o);
       var a = -(o.rot || 0) * Math.PI / 180;
       var dx = x - g.cx, dy = y - g.cy;
@@ -709,6 +721,18 @@
     refresh();
     save();
     toast('已删除装饰');
+  }
+
+  function toggleOvHidden(id) {
+    var o = ovOf(id);
+    if (!o) return;
+    o.hidden = !o.hidden;
+    if (o.hidden && selOv === id) selOv = null;
+    syncOvList();
+    updateOverlay();
+    refresh();
+    save();
+    toast(o.hidden ? '已隐藏装饰' : '已显示装饰');
   }
 
   function loadOvImg(o, cb) {
@@ -772,11 +796,21 @@
     el.hidden = !S.overlays.length;
     S.overlays.forEach(function (o) {
       var it = document.createElement('div');
-      it.className = 'ovItem' + (o.id === selOv ? ' on' : '');
+      it.className = 'ovItem' + (o.id === selOv ? ' on' : '') + (o.hidden ? ' off' : '');
       it.title = '点击选中，画布中拖动调整';
       var im = document.createElement('img');
       im.src = o.src;
       it.appendChild(im);
+      var eye = document.createElement('button');
+      eye.className = 'ovEye';
+      eye.type = 'button';
+      eye.textContent = o.hidden ? '显' : '隐';
+      eye.title = o.hidden ? '显示这个装饰' : '隐藏这个装饰';
+      eye.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        toggleOvHidden(o.id);
+      });
+      it.appendChild(eye);
       var del = document.createElement('button');
       del.className = 'ovDel';
       del.type = 'button';
@@ -793,6 +827,57 @@
       });
       el.appendChild(it);
     });
+  }
+
+  /* 底图以外的元素清单：只列文案设置里没有的装饰元素 */
+  function syncElemList() {
+    var el = $('#elemList');
+    if (!el) return;
+    el.innerHTML = '';
+
+    var sealRow = document.createElement('div');
+    var sealOff = !!S.style.sealOff;
+    sealRow.className = 'elemRow' + (sealOff ? ' off' : '');
+    var sealName = document.createElement('span');
+    sealName.className = 'elemName';
+    sealName.textContent = '印章（节日版式）';
+    var sealBtn = document.createElement('button');
+    sealBtn.className = 'elemBtn';
+    sealBtn.type = 'button';
+    sealBtn.textContent = sealOff ? '显示' : '隐藏';
+    sealBtn.title = '只隐藏节日版式的印章，不影响框线和饰线';
+    sealBtn.addEventListener('click', function () {
+      S.style.sealOff = !S.style.sealOff;
+      syncElemList();
+      refresh();
+      save();
+      toast(S.style.sealOff ? '已隐藏印章' : '已显示印章');
+    });
+    sealRow.appendChild(sealName);
+    sealRow.appendChild(sealBtn);
+    el.appendChild(sealRow);
+
+    var decorRow = document.createElement('div');
+    var decorOff = !!S.style.decorOff;
+    decorRow.className = 'elemRow' + (decorOff ? ' off' : '');
+    var decorName = document.createElement('span');
+    decorName.className = 'elemName';
+    decorName.textContent = '版式装饰（框线 / 饰线）';
+    var decorBtn = document.createElement('button');
+    decorBtn.className = 'elemBtn';
+    decorBtn.type = 'button';
+    decorBtn.textContent = decorOff ? '显示' : '隐藏';
+    decorBtn.title = '隐藏版式自带的装饰线和装饰框，不影响印章';
+    decorBtn.addEventListener('click', function () {
+      S.style.decorOff = !S.style.decorOff;
+      syncElemList();
+      refresh();
+      save();
+      toast(S.style.decorOff ? '已隐藏版式装饰' : '已显示版式装饰');
+    });
+    decorRow.appendChild(decorName);
+    decorRow.appendChild(decorBtn);
+    el.appendChild(decorRow);
   }
 
   function bindOvControls() {
@@ -823,7 +908,7 @@
     var b = blockOf(sel);
     $('#b-font').value = b.font || '';
     $('#b-font').options[0].textContent = '跟随字体搭配 · ' + (PL.FONT_PAIRS[S.style.font] || {}).label;
-    $('#b-color').value = normalizeHex(b.color) || '#ffffff';
+    $('#b-color').value = b.color ? normalizeHex(b.color) : blockColor(sel);
 
     var p = posOf(sel);
     $('#posVal').textContent = multi
@@ -1038,6 +1123,8 @@
       if (!silent) S.imgData = shrinkImage(im);
       if (!S.style.accent) $('#accentColor').value = normalizeHex(analysis.accent);
       var switched = silent ? '' : autoTone();
+      // 用户主动换图：清掉分块手动色，让所有文字跟随新底图重算
+      if (!silent) clearBlockColors();
       refresh();
       if (switched) toast(switched);
 
@@ -1068,13 +1155,12 @@
     try { return c.toDataURL('image/jpeg', 0.84); } catch (e) { return ''; }
   }
 
-  /* 底图明暗决定文字明暗，避免浅字压亮图 */
+  /* 底图明暗决定文字明暗：每次换图都按新图重设，与智能建议共用 PL.toneForLum。
+     去掉原来的 0.34/0.56 死区——落在中间调时也跟新图走，避免文字颜色不随图变化。 */
   function autoTone() {
     if (!analysis) return '';
     var cur = S.style.tone;
-    var next = cur;
-    if (analysis.lum > 0.56) next = 'dark';
-    else if (analysis.lum < 0.34) next = 'light';
+    var next = PL.toneForLum(analysis.lum);
     if (next === cur) return '';
     S.style.tone = next;
     syncUI();
@@ -1087,6 +1173,44 @@
     var d = document.createElement('canvas').getContext('2d');
     d.fillStyle = c;
     return d.fillStyle;
+  }
+
+  /* 没有手动色时，色块显示当前 tone 的主题字色，而不是写死的白色。
+     主题色只在 render 的 buildPalette 里定义，这里直接取同一个来源。 */
+  function themeInk() {
+    var pal = PL.buildPalette ? PL.buildPalette(S.style, analysis) : null;
+    return pal && pal.ink ? normalizeHex(pal.ink) : '#ffffff';
+  }
+
+  /* 把 ink2/ink3 这类带透明度的字色合成到主题底色上，得到 color input 能显示的实色。 */
+  function flattenColor(c, bg) {
+    var cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    var x = cv.getContext('2d');
+    x.fillStyle = bg || '#000000';
+    x.fillRect(0, 0, 1, 1);
+    x.fillStyle = c || '#000000';
+    x.fillRect(0, 0, 1, 1);
+    var d = x.getImageData(0, 0, 1, 1).data;
+    return '#' + [d[0], d[1], d[2]].map(function (v) {
+      return ('0' + v.toString(16)).slice(-2);
+    }).join('');
+  }
+
+  /* 当前字块实际用的颜色。渲染层已经把每块最终 color 记录在 __blocks 上，
+     没有手动色时直接读它；还没渲染过才回落到主题主字色。 */
+  function blockColor(role) {
+    var cv = $('#poster');
+    var boxes = cv && cv.__blocks;
+    var pal = cv && cv.__palette;
+    if (boxes) {
+      for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].role === role && boxes[i].color) {
+          return flattenColor(boxes[i].color, pal && pal.panel);
+        }
+      }
+    }
+    return themeInk();
   }
 
   /* ---------------- 底图变换 ----------------
@@ -2047,6 +2171,70 @@
     syncUI(); refresh(); save();
   }
 
+  /* ---------------- 智能建议（形态 A 本地规则） ----------------
+     推荐器是纯函数，只读这里产出的普通对象；应用时只写 patch 里的样式字段，
+     文案、底图、装饰、分块字体与位移都不动。走 refresh()+save() 让它可撤销。 */
+  var advVariant = 0;
+  var advSuggestions = [];
+
+  function suggest() {
+    if (!PL.advise) { toast('建议模块未加载'); return; }
+    var size = designSize();
+    advSuggestions = PL.advise(analysis || { lum: 0.5, detail: 0, grid: null }, S.content,
+      { w: size.W, h: size.H }, advVariant);
+    renderAdvCards();
+    $('#advPanel').hidden = false;
+  }
+
+  function applySuggestion(sug) {
+    if (!sug || !sug.patch) return;
+    var p = sug.patch;
+    S.layout = p.layout;
+    S.style.font = p.font;
+    S.style.mask = p.mask;
+    S.style.maskStrength = p.maskStrength;
+    S.style.tone = p.tone;
+    S.style.titleScale = p.titleScale;
+    S.style.padding = p.padding;
+    S.style.letterSpacing = p.letterSpacing;
+    if (p.accent) S.style.accent = p.accent;
+    // 应用建议：清掉分块手动色，让所有文字跟随建议的 tone 重算
+    clearBlockColors();
+    syncUI(); refresh(); save();
+    $('#advPanel').hidden = true;
+    toast('已应用建议：' + (PL.TEMPLATES[S.layout] ? PL.TEMPLATES[S.layout].name : S.layout));
+  }
+
+  function renderAdvCards() {
+    var box = $('#advCards');
+    if (!box) return;
+    box.innerHTML = '';
+    var size = designSize();
+    var sc = Math.min(120 / size.W, 150 / size.H);
+    advSuggestions.forEach(function (sug, idx) {
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'advCard';
+      card.dataset.idx = idx;
+      var cv = document.createElement('canvas');
+      var name = document.createElement('span');
+      name.className = 'advName';
+      name.textContent = (idx + 1) + '. ' + (PL.TEMPLATES[sug.layout] ? PL.TEMPLATES[sug.layout].name : sug.layout);
+      var why = document.createElement('span');
+      why.className = 'advWhy';
+      why.textContent = sug.reasons.map(function (r) { return r.text; }).join(' · ') || '按当前图文匹配';
+      card.appendChild(cv); card.appendChild(name); card.appendChild(why);
+      card.addEventListener('click', function () { applySuggestion(sug); });
+      box.appendChild(card);
+      // 缩略图复用 posterOpts + PL.render，只覆盖版式和 patch 里的样式
+      var o = posterOpts();
+      o.w = size.W; o.h = size.H; o.scale = sc; o.layout = sug.layout;
+      o.overlays = [];
+      o.style = Object.assign({}, o.style, sug.patch);
+      PL.render(cv, o);
+    });
+  }
+
   /* ---------------- 同步 UI ---------------- */
   function syncUI() {
     document.querySelectorAll('#ratioPills button').forEach(function (b) {
@@ -2089,6 +2277,7 @@
     else if (analysis) $('#accentColor').value = normalizeHex(analysis.accent);
 
     syncBlocks();
+    syncElemList();
   }
 
   /* ---------------- 缩放 ----------------
@@ -2185,6 +2374,7 @@
     $('#sizeInfo').textContent = W + ' × ' + H + ' · ' + (S.ratio || '自定义') + ' · 拖动文字可微调 · 导出 2×';
     updateZoomLabel();
     syncSizeUI();
+    syncBlocks();   // 渲染结果变了，色块要读这批新的实际字色
   }
 
   /* 缩略图逐个画：6 个版式一次性渲染会占住主线程约 70ms，拖动滑块时能明显感觉到顿 */
@@ -2311,6 +2501,12 @@
     syncOvList();
 
     $('#btnShuffle').addEventListener('click', shuffle);
+    $('#btnAdvice').addEventListener('click', suggest);
+    $('#btnAdvClose').addEventListener('click', function () { $('#advPanel').hidden = true; });
+    $('#btnAdvMore').addEventListener('click', function () {
+      advVariant++;
+      suggest();
+    });
     $('#btnExport').addEventListener('click', exportPNG);
     $('#btnUndo').addEventListener('click', undo);
     $('#btnRedo').addEventListener('click', redo);
