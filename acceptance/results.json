@@ -1,0 +1,376 @@
+{
+  "generatedAt": "2026-12-16T07:15:34.779Z",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "durationSec": 31.7,
+  "checks": [
+    {
+      "name": "首次进入加载示例底图与文案",
+      "ok": true,
+      "detail": "900×1100"
+    },
+    {
+      "name": "首次进入显示示例内容提示条与标记",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "示例底图已写入本地存档",
+      "ok": true,
+      "detail": "imgData 24KB"
+    },
+    {
+      "name": "真实键盘改写标题并落盘",
+      "ok": true,
+      "detail": "2026 冬季验收样张"
+    },
+    {
+      "name": "点击版式卡切换版式",
+      "ok": true,
+      "detail": "band"
+    },
+    {
+      "name": "换版式后可撤销",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "打开智能建议面板",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "单击建议卡片只高亮",
+      "ok": true,
+      "detail": "card=band layout=band"
+    },
+    {
+      "name": "点「应用这套」生效并关闭面板",
+      "ok": true,
+      "detail": "band / 期望 band"
+    },
+    {
+      "name": "Esc 关闭智能建议",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点面板外关闭智能建议",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "随机换一套改变了版式",
+      "ok": true,
+      "detail": "center → magazine"
+    },
+    {
+      "name": "随机换一套 toast 含版式名与撤销提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Shift 多选显示提示与禁用字号",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "多选后执行右对齐写入位移",
+      "ok": true,
+      "detail": "{\"magazine\":{\"title\":{\"dx\":0,\"dy\":0},\"sub\":{\"dx\":0.015439,\"dy\":0}}}"
+    },
+    {
+      "name": "方向键微调 1px",
+      "ok": true,
+      "detail": "X 0 px · Y 0 px → X +1 px · Y 0 px"
+    },
+    {
+      "name": "画布上拖动文字块",
+      "ok": true,
+      "detail": "X +1 px · Y 0 px → X +83 px · Y +54 px"
+    },
+    {
+      "name": "上传装饰图片",
+      "ok": true,
+      "detail": "overlays=1"
+    },
+    {
+      "name": "点击画布选中装饰",
+      "ok": true,
+      "detail": "ovSel=1"
+    },
+    {
+      "name": "拖动旋转手柄改变装饰角度",
+      "ok": true,
+      "detail": "rot=48.8"
+    },
+    {
+      "name": "拖动装饰改变位置",
+      "ok": true,
+      "detail": "0.500,0.420 → 0.618,0.483"
+    },
+    {
+      "name": "双击装饰旋转归零",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "删除装饰",
+      "ok": true,
+      "detail": "overlays=0"
+    },
+    {
+      "name": "取景模式下拖动画布平移底图",
+      "ok": true,
+      "detail": "0,0 → 0.1008,0.0756"
+    },
+    {
+      "name": "Esc 退出取景",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "放大后缩放比例变化",
+      "ok": true,
+      "detail": "72%"
+    },
+    {
+      "name": "空格 + 左键在画布上开始平移",
+      "ok": true,
+      "detail": "按下点=CANVAS#poster.，panReady=true"
+    },
+    {
+      "name": "空格 + 左键在画布上拖动产生平移",
+      "ok": true,
+      "detail": "0,0 → 0,60"
+    },
+    {
+      "name": "空格 + 拖动画布留白处可平移",
+      "ok": true,
+      "detail": "起点 DIV.stageScroll：0,60 → 0,110"
+    },
+    {
+      "name": "中键拖动平移画布",
+      "ok": true,
+      "detail": "0,40 → 0,0"
+    },
+    {
+      "name": "导出中按钮禁用且文案变为导出中…",
+      "ok": true,
+      "detail": "{\"dis\":true,\"txt\":\"导出中…\"}"
+    },
+    {
+      "name": "导出落盘 PNG",
+      "ok": true,
+      "detail": "杂志上下-3x4-1797405317741.png"
+    },
+    {
+      "name": "导出 PNG 尺寸为 2× 画布（2160×2880）",
+      "ok": true,
+      "detail": "2160×2880"
+    },
+    {
+      "name": "导出文件名规范",
+      "ok": true,
+      "detail": "杂志上下-3x4-1797405317741.png"
+    },
+    {
+      "name": "导出文件大小合理（> 10KB）",
+      "ok": true,
+      "detail": "3014KB"
+    },
+    {
+      "name": "导出成功提示含实际像素",
+      "ok": true,
+      "detail": "已导出 2160×2880 PNG"
+    },
+    {
+      "name": "项目菜单展开",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "备份 JSON 落盘且结构正确",
+      "ok": true,
+      "detail": "PosterLab-备份-3x4-20261216-1515.json"
+    },
+    {
+      "name": "恢复 JSON 还原版式与画布",
+      "ok": true,
+      "detail": "magazine / 期望 magazine"
+    },
+    {
+      "name": "取消恢复不改状态",
+      "ok": true,
+      "detail": "festv → festv"
+    },
+    {
+      "name": "非法 JSON 给出导入失败提示且不改状态",
+      "ok": true,
+      "detail": "导入失败：文件不是有效的 JSON。"
+    },
+    {
+      "name": "有底图：Ctrl+Z 撤销版式切换",
+      "ok": true,
+      "detail": "festv → magazine → festv"
+    },
+    {
+      "name": "有底图：Ctrl+Y 重做",
+      "ok": true,
+      "detail": "festv → magazine"
+    },
+    {
+      "name": "无底图：启动后首次操作可撤销",
+      "ok": true,
+      "detail": "magazine → magazine"
+    },
+    {
+      "name": "无底图显示空态文案",
+      "ok": true,
+      "detail": "还没有底图：拖入图片，或点「用示例底图试试」"
+    },
+    {
+      "name": "无底图时取景按钮禁用并提示先选底图",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "无底图时底图工具区隐藏",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "非图片拖入提示且不改状态",
+      "ok": true,
+      "detail": "只支持 JPG / PNG / WebP 图片"
+    },
+    {
+      "name": "导出超限被拦截并提示",
+      "ok": true,
+      "detail": "画布 8194×2000 超出浏览器上限，请把画幅调到 4096px 以内"
+    },
+    {
+      "name": "存储配额不足显示警告条与未保存徽标",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "恢复写入后警告消失",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "损坏存档启动显示提示且不加载示例",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "清除损坏存档后键被删除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "坏 imgData 启动后被清空并提示",
+      "ok": true,
+      "detail": "底图数据已损坏，已清除，请重新选择底图"
+    },
+    {
+      "name": "分区块键盘折叠且焦点保持、状态持久化",
+      "ok": true,
+      "detail": "role=button tab=0 exp true→false"
+    },
+    {
+      "name": "可见可聚焦控件都有可访问名称",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "撤销/重做保留 aria-label",
+      "ok": true,
+      "detail": "撤销 / 重做"
+    },
+    {
+      "name": "toast live region 初始为 polite",
+      "ok": true,
+      "detail": "status / polite / true"
+    },
+    {
+      "name": "非图片错误提示切换为 assertive",
+      "ok": true,
+      "detail": "assertive"
+    },
+    {
+      "name": "下一条普通提示恢复 polite",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "比例分段 aria-pressed 与选中态一致（唯一）",
+      "ok": true,
+      "detail": "true 数量 1"
+    },
+    {
+      "name": "键盘 Tab 后焦点可见（focus-visible 或 outline）",
+      "ok": true,
+      "detail": "BUTTON#btnProject m=true outline=1px auto"
+    },
+    {
+      "name": "DPR=2 截图按 2× 像素输出",
+      "ok": true,
+      "detail": "2880×1800"
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-first-visit.png",
+      "bytes": 715197,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "02-advice.png",
+      "bytes": 481716,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "03-multi-align.png",
+      "bytes": 442757,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "04-decor.png",
+      "bytes": 435073,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "07-export.png",
+      "bytes": 470208,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "05-json-menu.png",
+      "bytes": 464434,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "06-empty.png",
+      "bytes": 442460,
+      "w": 1440,
+      "h": 813
+    },
+    {
+      "file": "08-dpr2.png",
+      "bytes": 2784560,
+      "w": 2880,
+      "h": 1800
+    }
+  ],
+  "failures": []
+}

@@ -122,13 +122,16 @@
     else if (copy.bodyLen === 0) padding = 1.16;
 
     var ls = copy.hasLatin ? 2 : 0;
-    /* 决策性理由优先，通用理由兜底，这样卡片前两条最能解释"为什么是这套" */
+    /* 决策性理由优先，通用理由兜底，这样卡片前两条最能解释"为什么是这套"；
+       没有底图时不编造底图明暗 / 纹理相关理由。 */
     if (copy.hasFestival && (id === 'festv' || id === 'festg')) reasons.push({ field: 'layout', text: '文案有节日气氛，用节日版式' });
-    if (img.detail > 0.06) reasons.push({ field: 'mask', text: '底图纹理多，加强遮罩保证可读' });
-    if (tone === 'dark') reasons.push({ field: 'tone', text: '底图偏亮，已用深色文字' });
-    else reasons.push({ field: 'tone', text: '底图偏暗，已用亮色文字' });
+    if (ctx.hasImage && img.detail > 0.06) reasons.push({ field: 'mask', text: '底图纹理多，加强遮罩保证可读' });
+    if (ctx.hasImage) {
+      if (tone === 'dark') reasons.push({ field: 'tone', text: '底图偏亮，已用深色文字' });
+      else reasons.push({ field: 'tone', text: '底图偏暗，已用亮色文字' });
+    }
     if (copy.bodyLen > 60) reasons.push({ field: 'padding', text: '正文较多，收紧留白多放字' });
-    if (copy.titleLen <= 6) reasons.push({ field: 'titleScale', text: '标题短，放大更醒目' });
+    if (copy.titleLen > 0 && copy.titleLen <= 6) reasons.push({ field: 'titleScale', text: '标题短，放大更醒目' });
 
     return {
       id: 'adv-' + variant + '-' + idx,
@@ -189,7 +192,7 @@
     var picks = order.map(function (i) { return pool[i]; });
 
     var tone = toneForLum(img.lum);
-    var ctx = { f: f, copy: copy, img: img, tone: tone };
+    var ctx = { f: f, copy: copy, img: img, tone: tone, hasImage: !!(image && !image.noImage) };
     var out = picks.map(function (id, idx) { return buildSuggestion(id, ctx, variant, idx); });
     out.forEach(function (s) { s.score = (ranked.filter(function (r) { return r.id === s.layout; })[0] || {}).score || 0; });
     return out;

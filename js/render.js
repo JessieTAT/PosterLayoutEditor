@@ -519,7 +519,8 @@
     if (P.img && P.img.width && P.img.height) {
       var im = P.img;
       var pad = opts.blur ? Math.max(w, h) * 0.06 : 0;
-      if (opts.blur) ctx.filter = 'blur(' + Math.max(w, h) * 0.022 + 'px)';
+      // ctx.filter 的 blur 半径按设备像素解释，不受 transform 缩放；这里乘渲染倍率把设计像素折算成设备像素，保证预览与 2× 导出一致
+      if (opts.blur) ctx.filter = 'blur(' + Math.max(w, h) * 0.022 * (P.scale || 1) + 'px)';
       var X = x - pad, Y = y - pad, Wd = w + pad * 2, Hd = h + pad * 2;
 
       var bg = P.bg || null;

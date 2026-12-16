@@ -75,6 +75,9 @@
   };
   var STYLE_STR = { font: 1, mask: 1, tone: 1, accent: 1 };
 
+  var loadCorrupt = '';     // 存档损坏原因（空字符串 = 正常）
+  var loadReadError = '';   // 读取存档异常
+
   var S = loadState();
   var img = null;
   var imgName = '';
@@ -89,50 +92,76 @@
   var ovImgs = {};  // 装饰 id → HTMLImageElement
 
   /* ---------------- 状态持久化 ---------------- */
-  function loadState() {
+
+  /* 把一份存档对象收敛成可用状态；启动读取和导入项目共用这套校验 */
+  function normalizeSaved(saved) {
     var base = JSON.parse(JSON.stringify(DEFAULTS));
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return base;
-      var saved = JSON.parse(raw);
-      if (saved.ratio && PL.RATIOS[saved.ratio]) base.ratio = saved.ratio;
-      if (saved.size && saved.size.w > 0 && saved.size.h > 0) {
-        base.size = { w: Math.round(saved.size.w), h: Math.round(saved.size.h) };
-      } else if (PL.RATIOS[base.ratio]) {
-        base.size = { w: PL.RATIOS[base.ratio][0], h: PL.RATIOS[base.ratio][1] };  // 旧存档只有比例
+    if (saved.ratio && PL.RATIOS[saved.ratio]) base.ratio = saved.ratio;
+    if (saved.size && saved.size.w > 0 && saved.size.h > 0) {
+      base.size = { w: Math.round(saved.size.w), h: Math.round(saved.size.h) };
+    } else if (PL.RATIOS[base.ratio]) {
+      base.size = { w: PL.RATIOS[base.ratio][0], h: PL.RATIOS[base.ratio][1] };  // 旧存档只有比例
+    }
+    base.ratio = ratioOf(base.size);
+    if (typeof saved.lockRatio === 'boolean') base.lockRatio = saved.lockRatio;
+    if (saved.layout && PL.TEMPLATES[saved.layout]) base.layout = saved.layout;
+    if (saved.content) Object.keys(base.content).forEach(function (k) {
+      if (typeof saved.content[k] === 'string') base.content[k] = saved.content[k];
+    });
+    if (saved.style) Object.keys(base.style).forEach(function (k) {
+      var v = saved.style[k];
+      if (v === undefined || v === null) return;
+      if (STYLE_NUM[k]) {
+        var rg = STYLE_NUM[k];
+        base.style[k] = clampNum(v, rg[0], rg[1], rg[2]);
+      } else if (STYLE_STR[k]) {
+        if (typeof v === 'string') base.style[k] = v;
+      } else if (k === 'grain' || k === 'decorOff' || k === 'sealOff') {
+        if (typeof v === 'boolean') base.style[k] = v;
+      } else if (k === 'blocks' || k === 'pos') {
+        if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
       }
-      base.ratio = ratioOf(base.size);
-      if (typeof saved.lockRatio === 'boolean') base.lockRatio = saved.lockRatio;
-      if (saved.layout && PL.TEMPLATES[saved.layout]) base.layout = saved.layout;
-      if (saved.content) Object.keys(base.content).forEach(function (k) {
-        if (typeof saved.content[k] === 'string') base.content[k] = saved.content[k];
+    });
+    if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
+    if (Array.isArray(saved.overlays)) {
+      base.overlays = saved.overlays.filter(function (o) {
+        return o && typeof o.src === 'string' && o.src.indexOf('data:image') === 0 && o.iw > 0 && o.ih > 0;
       });
-      if (saved.style) Object.keys(base.style).forEach(function (k) {
-        var v = saved.style[k];
-        if (v === undefined || v === null) return;
-        if (STYLE_NUM[k]) {
-          var rg = STYLE_NUM[k];
-          base.style[k] = clampNum(v, rg[0], rg[1], rg[2]);
-        } else if (STYLE_STR[k]) {
-          if (typeof v === 'string') base.style[k] = v;
-        } else if (k === 'grain' || k === 'decorOff' || k === 'sealOff') {
-          if (typeof v === 'boolean') base.style[k] = v;
-        } else if (k === 'blocks' || k === 'pos') {
-          if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
-        }
-      });
-      if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
-      if (Array.isArray(saved.overlays)) {
-        base.overlays = saved.overlays.filter(function (o) {
-          return o && typeof o.src === 'string' && o.src.indexOf('data:image') === 0 && o.iw > 0 && o.ih > 0;
-        });
-      }
-      if (saved.bg && typeof saved.bg === 'object') base.bg = sanitizeBg(saved.bg);
-      base._restored = true;
-    } catch (e) {}
+    }
+    if (saved.bg && typeof saved.bg === 'object') base.bg = sanitizeBg(saved.bg);
+    base._restored = true;
     if (!base.style.blocks || typeof base.style.blocks !== 'object') base.style.blocks = {};
     if (!base.style.pos || typeof base.style.pos !== 'object') base.style.pos = {};
     return base;
+  }
+
+  function loadState() {
+    var base = JSON.parse(JSON.stringify(DEFAULTS));
+    var raw;
+    try {
+      raw = localStorage.getItem(KEY);
+    } catch (e) {
+      loadReadError = (e && (e.message || e.name)) || '读取失败';
+      return base;
+    }
+    if (!raw) return base;
+    var saved;
+    try {
+      saved = JSON.parse(raw);
+    } catch (e) {
+      loadCorrupt = 'JSON 解析失败';
+      return base;
+    }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+      loadCorrupt = '根节点不是对象';
+      return base;
+    }
+    try {
+      return normalizeSaved(saved);
+    } catch (e) {
+      loadCorrupt = '字段格式异常';
+      return base;
+    }
   }
 
   /* ---------------- 画幅尺寸 ----------------
@@ -154,6 +183,59 @@
     S.ratio = ratioOf(S.size);
   }
 
+  /* ---------------- 存储异常提示 ----------------
+     配额不足等写入失败不再用 1.9 秒 toast，而是可停留的警告条；
+     保存成功后自动消失，顶栏同时显示「未保存」。 */
+  function isQuotaError(e) {
+    if (!e) return false;
+    return e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+           e.code === 22 || e.code === 1014 ||
+           /quota/i.test(e.name || '') || /quota/i.test(e.message || '');
+  }
+
+  function noticeWarn(msg) {
+    showWarn('notice', msg, [{ label: '知道了', fn: hideWarn }]);
+  }
+
+  function showWarn(kind, msg, actions) {
+    var bar = $('#warnBar'), t = $('#warnTxt'), box = $('#warnActions');
+    if (!bar || !t || !box) return;
+    t.textContent = msg;
+    box.innerHTML = '';
+    (actions || []).forEach(function (a) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn mini ghost';
+      b.textContent = a.label;
+      b.addEventListener('click', a.fn);
+      box.appendChild(b);
+    });
+    bar.hidden = false;
+    var badge = $('#saveBadge');
+    if (badge) badge.hidden = !(kind === 'quota' || kind === 'error');
+  }
+
+  function hideWarn() {
+    var bar = $('#warnBar');
+    if (bar) bar.hidden = true;
+    var badge = $('#saveBadge');
+    if (badge) badge.hidden = true;
+  }
+
+  function showStorageIssue(e) {
+    var quota = isQuotaError(e);
+    var kind = quota ? 'quota' : 'error';
+    var bar = $('#warnBar');
+    if (bar && !bar.hidden && storeWarnKind === kind) return;   // 同一种异常不重复刷屏
+    storeWarnKind = kind;
+    showWarn(kind,
+      quota ? '浏览器存储空间不足，最近的改动未保存。请导出备份，或清理浏览器空间后再试。'
+            : '无法写入浏览器存储，最近的改动未保存。请先导出备份。',
+      [{ label: '导出 PNG', fn: exportPNG },
+       { label: '导出项目数据', fn: exportJSON }]);
+  }
+  var storeWarnKind = '';
+
   function writeState() {
     try {
       localStorage.setItem(KEY, JSON.stringify({
@@ -161,8 +243,12 @@
         layout: S.layout, content: S.content, style: S.style, imgData: S.imgData || '',
         overlays: S.overlays, bg: S.bg
       }));
+      storeWarnKind = '';
+      hideWarn();          // 保存成功：配额/损坏提示随之消失
+      return true;
     } catch (e) {
-      if (e && /quota/i.test(e.name || '')) toast('浏览器存储空间不足，最近的改动可能没保存上');
+      showStorageIssue(e);
+      return false;
     }
   }
 
@@ -280,7 +366,7 @@
     var u = $('#btnUndo'), r = $('#btnRedo');
     if (u) {
       u.disabled = !hist.undo.length;
-      u.title = '撤销 (Ctrl+Z)' + (hist.undo.length ? ' · ' + hist.undo.length + ' 步' : '');
+      u.title = '撤销 (Ctrl+Z / ⌘Z)' + (hist.undo.length ? ' · ' + hist.undo.length + ' 步' : '');
     }
     if (r) {
       r.disabled = !hist.redo.length;
@@ -395,13 +481,14 @@
     if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
     clearSel();
     syncUI(); refresh(); save();
-    toast('已复位：3:4 · 1080×1440 · 居中聚焦 · 默认字体配色，文字位移已清除');
+    toast('已恢复默认版式与画幅：3:4 · 1080×1440 · 居中聚焦 · 默认字体配色，可按 Ctrl+Z 撤销');
   }
 
   /* ---------------- 小工具 ---------------- */
-  function toast(msg) {
+  function toast(msg, assertive) {
     var el = $('#toast');
     el.textContent = msg;
+    el.setAttribute('aria-live', assertive ? 'assertive' : 'polite');
     el.classList.add('on');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('on'); }, 1900);
@@ -477,13 +564,19 @@
   function syncSizeUI() {
     var t = $('#s-title');
     if (t) {
+      /* 量程必须覆盖「实际可达」的标题字号：引擎把 titleScale 夹在 0.4–1.6，
+         可达区间就是 基准 × 0.4 ~ 基准 × 1.6。之前按 0.6~1.45 固定算，
+         titleScale 大于 1.45 时显示值必然越上限（画布字号却照旧按 titleScale 走）。 */
       var base = titleBasePx() * titleF();
-      var lo = Math.max(24, Math.round(base * 0.6));
-      var hi = Math.max(lo + 20, Math.round(base * 1.45));
+      var lo = Math.max(24, Math.round(base * 0.4));
+      var hi = Math.max(lo + 20, Math.round(base * 1.6));
       t.min = lo; t.max = hi; t.step = 1;
       if (document.activeElement !== t) t.value = Math.round(titleNominalPx());
       var nT = $('#n-title');
-      if (nT && document.activeElement !== nT) nT.value = Math.round(titleNominalPx());
+      if (nT) {
+        nT.min = lo; nT.max = hi; nT.step = 1;   // 与滑杆量程保持一致
+        if (document.activeElement !== nT) nT.value = Math.round(titleNominalPx());
+      }
       $('#o-title').innerHTML = fmtPx(titleNominalPx(), actualPx('title'));
     }
     var bs = $('#s-bsize');
@@ -497,6 +590,7 @@
       if (nb && document.activeElement !== nb) nb.value = Math.min(rg[1], Math.max(rg[0], Math.round(nom)));
       $('#o-bsize').innerHTML = fmtPx(nom, actualPx(sel));
     }
+    syncExportBtn();
   }
 
   /* ---------------- 构建控件 ---------------- */
@@ -747,11 +841,14 @@
   }
 
   function addOvFiles(files) {
+    var rejected = 0;
     Array.prototype.slice.call(files || []).forEach(function (f) {
-      if (!/^image\//.test(f.type)) return;
+      if (!isImageFile(f)) { rejected++; return; }
       var rd = new FileReader();
+      rd.onerror = function () { toast('装饰图片读取失败，请重试', true); };
       rd.onload = function () {
         var im = new Image();
+        im.onerror = function () { toast('装饰图片解码失败，换一张试试', true); };
         im.onload = function () {
           // 压到最长边 ≤ 800px 的 PNG（保留透明通道），控制 localStorage 体积
           var MAXD = 800;
@@ -787,6 +884,7 @@
       };
       rd.readAsDataURL(f);
     });
+    if (rejected) toast('装饰只支持 JPG / PNG / WebP 图片', true);
   }
 
   function syncOvList() {
@@ -804,7 +902,9 @@
       var eye = document.createElement('button');
       eye.className = 'ovEye';
       eye.type = 'button';
-      eye.textContent = o.hidden ? '显' : '隐';
+      eye.textContent = o.hidden ? '显示' : '隐藏';
+      eye.setAttribute('aria-label', o.hidden ? '显示装饰' : '隐藏装饰');
+      eye.setAttribute('aria-pressed', String(!o.hidden));
       eye.title = o.hidden ? '显示这个装饰' : '隐藏这个装饰';
       eye.addEventListener('click', function (ev) {
         ev.stopPropagation();
@@ -815,6 +915,7 @@
       del.className = 'ovDel';
       del.type = 'button';
       del.textContent = '×';
+      del.setAttribute('aria-label', '删除装饰');
       del.title = '删除';
       del.addEventListener('click', function (ev) {
         ev.stopPropagation();
@@ -829,7 +930,7 @@
     });
   }
 
-  /* 底图以外的元素清单：只列文案设置里没有的装饰元素 */
+  /* 底图以外的元素清单：只列版式自带元素，贴图归「装饰」区管理 */
   function syncElemList() {
     var el = $('#elemList');
     if (!el) return;
@@ -837,24 +938,35 @@
 
     var sealRow = document.createElement('div');
     var sealOff = !!S.style.sealOff;
-    sealRow.className = 'elemRow' + (sealOff ? ' off' : '');
+    var isFest = S.layout === 'festv' || S.layout === 'festg';
     var sealName = document.createElement('span');
     sealName.className = 'elemName';
-    sealName.textContent = '印章（节日版式）';
-    var sealBtn = document.createElement('button');
-    sealBtn.className = 'elemBtn';
-    sealBtn.type = 'button';
-    sealBtn.textContent = sealOff ? '显示' : '隐藏';
-    sealBtn.title = '只隐藏节日版式的印章，不影响框线和饰线';
-    sealBtn.addEventListener('click', function () {
-      S.style.sealOff = !S.style.sealOff;
-      syncElemList();
-      refresh();
-      save();
-      toast(S.style.sealOff ? '已隐藏印章' : '已显示印章');
-    });
+    sealName.textContent = '印章';
     sealRow.appendChild(sealName);
-    sealRow.appendChild(sealBtn);
+    if (!isFest) {
+      // 非节日版式没有印章：置灰并说明，不提供无意义的开关
+      sealRow.className = 'elemRow disabled';
+      var sealNote = document.createElement('span');
+      sealNote.className = 'elemNote';
+      sealNote.textContent = '当前版式没有印章';
+      sealRow.appendChild(sealNote);
+    } else {
+      sealRow.className = 'elemRow' + (sealOff ? ' off' : '');
+      var sealBtn = document.createElement('button');
+      sealBtn.className = 'elemBtn';
+      sealBtn.type = 'button';
+      sealBtn.textContent = sealOff ? '显示' : '隐藏';
+      sealBtn.setAttribute('aria-pressed', String(!sealOff));
+      sealBtn.title = '只隐藏节日版式的印章，不影响框线和饰线';
+      sealBtn.addEventListener('click', function () {
+        S.style.sealOff = !S.style.sealOff;
+        syncElemList();
+        refresh();
+        save();
+        toast(S.style.sealOff ? '已隐藏印章' : '已显示印章');
+      });
+      sealRow.appendChild(sealBtn);
+    }
     el.appendChild(sealRow);
 
     var decorRow = document.createElement('div');
@@ -862,18 +974,19 @@
     decorRow.className = 'elemRow' + (decorOff ? ' off' : '');
     var decorName = document.createElement('span');
     decorName.className = 'elemName';
-    decorName.textContent = '版式装饰（框线 / 饰线）';
+    decorName.textContent = '版式元素（框线 / 饰线）';
     var decorBtn = document.createElement('button');
     decorBtn.className = 'elemBtn';
     decorBtn.type = 'button';
     decorBtn.textContent = decorOff ? '显示' : '隐藏';
-    decorBtn.title = '隐藏版式自带的装饰线和装饰框，不影响印章';
+    decorBtn.setAttribute('aria-pressed', String(!decorOff));
+    decorBtn.title = '隐藏版式自带的框线和饰线，不影响印章';
     decorBtn.addEventListener('click', function () {
       S.style.decorOff = !S.style.decorOff;
       syncElemList();
       refresh();
       save();
-      toast(S.style.decorOff ? '已隐藏版式装饰' : '已显示版式装饰');
+      toast(S.style.decorOff ? '已隐藏框线与饰线' : '已显示框线与饰线');
     });
     decorRow.appendChild(decorName);
     decorRow.appendChild(decorBtn);
@@ -888,6 +1001,30 @@
       addOvFiles(input.files);
       input.value = '';
     });
+
+    /* 装饰区拖拽：落在装饰区的文件归装饰处理，并阻止冒泡到 document，
+       否则会被全局底图 drop 接走（还会提示成底图的格式错误）。
+       列表为空时 #ovList 是隐藏的，落点扩到整个「装饰」区，空态也能拖。 */
+    var list = $('#ovList');
+    var zone = (list && list.closest('.sec')) || list;
+    if (zone) {
+      ['dragenter', 'dragover'].forEach(function (ev) {
+        zone.addEventListener(ev, function (e) {
+          if (!isFileDrag(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        });
+      });
+      zone.addEventListener('drop', function (e) {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+        e.stopPropagation();   // 全局底图 drop 不该接管落在装饰区的文件
+        showDropMask(false);
+        var files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) addOvFiles(files);
+      });
+    }
   }
 
   function syncBlocks() {
@@ -900,6 +1037,7 @@
       b.classList.toggle('dim', !has);
       b.classList.toggle('mod', styled);
     });
+    markPressed('#blockChips button');
 
     $('#blockEmpty').hidden = !!sel;
     $('#blockBox').hidden = !sel;
@@ -913,13 +1051,16 @@
     var p = posOf(sel);
     $('#posVal').textContent = multi
       ? '已选 ' + selRoles.length + ' 块'
-      : 'X ' + Math.round((p.dx || 0) * 1000) / 10 + ' · Y ' + Math.round((p.dy || 0) * 1000) / 10;
+      : fmtPos(p);
 
     // 多选时字号含义会歧义（各块基准字号不同），先只允许单选调整
     var sizeLocked = multi;
     $('#s-bsize').disabled = sizeLocked;
     $('#n-bsize').disabled = sizeLocked;
     $('#s-bsize').title = sizeLocked ? '多选时请单选调整字号' : '';
+    $('#n-bsize').title = sizeLocked ? '多选时请单选调整字号' : '';
+    var multiNote = $('#multiNote');
+    if (multiNote) multiNote.hidden = !sizeLocked;
 
     syncSizeUI();
   }
@@ -985,15 +1126,22 @@
     $('#btnResetPos').addEventListener('click', function () {
       if (!selRoles.length) return;
       resetPos(selRoles.slice());
-      toast(selRoles.length > 1 ? '已复位所选 ' + selRoles.length + ' 块位置' : roleName(sel) + ' 位置已复位');
+      toast((selRoles.length > 1 ? '所选 ' + selRoles.length + ' 块位置已归零' : roleName(sel) + ' 位置已归零') + '，可按 Ctrl+Z 撤销');
     });
 
     $('#btnResetAll').addEventListener('click', function () {
       S.style.blocks = {};
       S.style.pos = {};
       syncBlocks(); refresh(); save();
-      toast('已清除分块字体、颜色与位移');
+      toast('已清除文字微调（分块字体、颜色与位移），可按 Ctrl+Z 撤销');
     });
+  }
+
+  /* 位移显示：与方向键一致，按画布短边折算成 px 并带正负号 */
+  function fmtPos(p) {
+    var s = designSize(), unit = Math.min(s.W, s.H);
+    var x = Math.round((p.dx || 0) * unit), y = Math.round((p.dy || 0) * unit);
+    return 'X ' + (x > 0 ? '+' : '') + x + ' px · Y ' + (y > 0 ? '+' : '') + y + ' px';
   }
 
   /* 复位位移：可传单个 role 或 role 数组 */
@@ -1007,34 +1155,67 @@
   }
 
   /* ---------------- 文案输入 ---------------- */
-  var FIELD_MAP = [['#f-kicker', 'kicker'], ['#f-title', 'title'], ['#f-sub', 'sub'],
-                   ['#f-body', 'body'], ['#f-footer', 'footer']];
+  var FIELD_MAP = [
+    { sel: '#f-kicker', key: 'kicker', max: 34, label: '眉标', count: '#c-kicker' },
+    { sel: '#f-title', key: 'title', max: 64, label: '标题', count: '#c-title' },
+    { sel: '#f-sub', key: 'sub', max: 44, label: '副标题', count: '#c-sub' },
+    { sel: '#f-body', key: 'body', max: 200, label: '正文', count: '#c-body' },
+    { sel: '#f-footer', key: 'footer', max: 44, label: '落款', count: '#c-footer' }
+  ];
 
   /* 撤销后把输入框的值与状态重新对齐 */
   function syncFields() {
-    FIELD_MAP.forEach(function (pair) {
-      var el = $(pair[0]);
-      if (el) el.value = S.content[pair[1]] || '';
+    FIELD_MAP.forEach(function (f) {
+      var el = $(f.sel);
+      if (el) el.value = S.content[f.key] || '';
     });
-    countTitle();
+    updateCounts();
+  }
+
+  function updateCounts() {
+    FIELD_MAP.forEach(function (f) {
+      var el = $(f.sel), out = $(f.count);
+      if (!el || !out) return;
+      var n = el.value.length;
+      out.textContent = n + ' / ' + f.max;
+      out.classList.toggle('near', n >= f.max * 0.9);
+    });
   }
 
   function bindFields() {
-    FIELD_MAP.forEach(function (pair) {
-      var el = $(pair[0]);
-      el.value = S.content[pair[1]] || '';
+    FIELD_MAP.forEach(function (f) {
+      var el = $(f.sel);
+      el.value = S.content[f.key] || '';
       el.addEventListener('input', function () {
-        S.content[pair[1]] = el.value;
-        countTitle();
+        S.content[f.key] = el.value;
+        updateCounts();
+        dismissDemo();
         refresh(); saveLazy();
       });
+      // 粘贴被 maxlength 截断时给出明确提示
+      el.addEventListener('paste', function (e) {
+        var text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+        var start = el.selectionStart || 0, end = el.selectionEnd || 0;
+        if (text && el.value.length - (end - start) + text.length > f.max) {
+          setTimeout(function () {
+            toast(f.label + '最多 ' + f.max + ' 字，已截断');
+          }, 0);
+        }
+      });
     });
-    countTitle();
+    updateCounts();
   }
 
-  function countTitle() {
-    var t = (S.content.title || '').replace(/\n/g, '');
-    $('#c-title').textContent = t.length ? t.length + ' 字' : '';
+  /* 首次进入的示例内容提示：关闭提示条只收条，标签留到第一次编辑 */
+  function closeDemoBar() {
+    var bar = $('#demoBar');
+    if (bar) bar.hidden = true;
+  }
+
+  function dismissDemo() {
+    closeDemoBar();
+    var tag = $('#demoTag');
+    if (tag) tag.hidden = true;
   }
 
   /* ---------------- 底图 ---------------- */
@@ -1044,25 +1225,30 @@
 
     drop.addEventListener('click', function (e) {
       if (e.target.closest('.dropActions')) return;
+      // 有底图时点击缩略图只做预览，换图请用「更换图片」按钮
+      if (img || e.target.closest('#dropFilled')) return;
       input.click();
     });
     drop.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!img) input.click();
+      }
     });
     input.addEventListener('change', function () {
       if (input.files && input.files[0]) setImageFromFile(input.files[0]);
       input.value = '';
     });
 
+    /* 底图区自身的拖拽只做高亮；落点统一由 document 级接管（bindGlobalDrop），
+       避免同一 drop 事件被处理两次。 */
     ['dragenter', 'dragover'].forEach(function (ev) {
-      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+      drop.addEventListener(ev, function (e) {
+        if (isFileDrag(e)) drop.classList.add('over');
+      });
     });
     ['dragleave', 'drop'].forEach(function (ev) {
-      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
-    });
-    drop.addEventListener('drop', function (e) {
-      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) setImageFromFile(f);
+      drop.addEventListener(ev, function (e) { drop.classList.remove('over'); });
     });
 
     document.addEventListener('paste', function (e) {
@@ -1088,7 +1274,7 @@
       $('#imgMeta').textContent = '未选择';
       syncBgUI();
       refresh(); save();
-      toast('已移除底图，使用图形背景');
+      toast('已移除底图');
     });
 
     $('#btnDemo').addEventListener('click', function () {
@@ -1099,16 +1285,74 @@
   }
 
   function setImageFromFile(file) {
-    if (!file || !/^image\//.test(file.type)) { toast('请选择图片文件'); return; }
+    if (!isImageFile(file)) { toast('只支持 JPG / PNG / WebP 图片', true); return; }
     var r = new FileReader();
+    r.onerror = function () { toast('图片读取失败，换一张试试', true); };
     r.onload = function (e) { loadImage(e.target.result, file.name); };
     r.readAsDataURL(file);
+  }
+
+  /* 底图只接受三种格式：文件类型优先，取不到类型时退回看扩展名 */
+  var IMG_TYPES = { 'image/jpeg': 1, 'image/jpg': 1, 'image/png': 1, 'image/webp': 1 };
+  function isImageFile(f) {
+    if (!f) return false;
+    if (IMG_TYPES[(f.type || '').toLowerCase()]) return true;
+    return /\.(jpe?g|png|webp)$/i.test(f.name || '');
+  }
+
+  /* ---------------- 全局拖拽落点 ----------------
+     document 级统一接管 dragover/drop：阻止浏览器把拖入的图片当页面打开；
+     拖到画布区域时显示投放遮罩。左上角底图区只保留高亮，落点也走这里，
+     保证一个 drop 事件只被处理一次。 */
+  function isFileDrag(e) {
+    var dt = e.dataTransfer;
+    if (!dt || !dt.types) return false;
+    for (var i = 0; i < dt.types.length; i++) if (dt.types[i] === 'Files') return true;
+    return false;
+  }
+
+  function overCanvas(e) {
+    var wrap = document.querySelector('.canvasWrap');
+    if (!wrap) return false;
+    var r = wrap.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right &&
+           e.clientY >= r.top && e.clientY <= r.bottom;
+  }
+
+  function showDropMask(on) {
+    var m = $('#dropMask');
+    if (m) m.hidden = !on;
+  }
+
+  function bindGlobalDrop() {
+    document.addEventListener('dragover', function (e) {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();   // 不阻止默认行为的话，松手会直接打开图片
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      showDropMask(overCanvas(e));
+    });
+    document.addEventListener('dragleave', function (e) {
+      if (!e.relatedTarget) showDropMask(false);   // 拖出窗口
+    });
+    document.addEventListener('dragend', function () { showDropMask(false); });
+    document.addEventListener('drop', function (e) {
+      if (!isFileDrag(e)) { showDropMask(false); return; }
+      e.preventDefault();
+      showDropMask(false);
+      var f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      if (!isImageFile(f)) { toast('只支持 JPG / PNG / WebP 图片', true); return; }
+      setImageFromFile(f);
+    });
   }
 
   /* boot：启动时的初始底图，只重设历史基线、不算一步可撤销操作 */
   function loadImage(src, name, silent, boot, onDone) {
     var im = new Image();
     im.onload = function () {
+      // 启动底图解码期间用户可能已经改过内容：先结算这些未提交的操作，
+      // 否则下面的 histRebase 会把它们从历史里清掉（界面已变，却撤销不回去）。
+      if (boot) commitSegment();
       img = im;
       imgName = name || '底图';
       imgSrcFull = src;
@@ -1137,7 +1381,24 @@
       if (onDone) onDone();
     };
     im.onerror = function () {
-      toast('图片读取失败，换一张试试');
+      if (boot && S.imgData) {
+        // 启动底图解码失败：清掉存档里的坏数据，避免每次启动都失败
+        img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
+        S.bg = { scale: 1, dx: 0, dy: 0 };
+        setBgMode(false);
+        $('#dropEmpty').hidden = false;
+        $('#dropFilled').hidden = true;
+        $('#imgMeta').textContent = '未选择';
+        $('#thumb').removeAttribute('src');
+        syncBgUI();
+        writeState();
+        histRebase();
+        refresh();
+        toast('底图数据已损坏，已清除，请重新选择底图', true);
+      } else {
+        toast('图片读取失败，换一张试试', true);
+      }
+      if (boot) commitSegment();
       if (boot) histRebase();
       if (onDone) onDone();
     };
@@ -1222,6 +1483,10 @@
     var has = !!img;
     if (!has) bgMode = false;
     box.hidden = !has;
+    var empty = $('#canvasEmpty');
+    if (empty) empty.hidden = has;
+    var drop = $('#drop');
+    if (drop) drop.setAttribute('aria-label', has ? '底图预览，使用「更换图片」按钮换底图' : '上传底图');
     var sc = Math.round((S.bg.scale || 1) * 100);
     var sl = $('#s-bgScale'), num = $('#n-bgScale'), out = $('#o-bgScale');
     if (sl && document.activeElement !== sl) sl.value = sc;
@@ -1229,8 +1494,11 @@
     if (out) out.textContent = sc + '%';
     var btn = $('#btnBgMove');
     if (btn) {
+      btn.disabled = !has;
       btn.classList.toggle('on', bgMode);
-      btn.textContent = bgMode ? '✓ 取景中 · 点此结束' : '✥ 在画布中取景';
+      btn.setAttribute('aria-pressed', String(bgMode));
+      btn.title = has ? '' : '先选择底图，才能调整位置';
+      btn.textContent = bgMode ? '✓ 调整中 · 点此结束' : '调整底图位置';
     }
   }
 
@@ -1934,22 +2202,34 @@
         updateOverlay();
         refreshMain();
         save();
-        toast('装饰旋转已复位');
+        toast('装饰旋转已归零，可按 Ctrl+Z 撤销');
         return;
       }
       var role = hitTest(d.x, d.y);
-      if (role) {
-        selectBlock(role);
-        resetPos(role);
-        toast(roleName(role) + ' 位置已复位');
-        return;
-      }
-      // 空白处双击 → 快速进入底图调整
-      if (img) {
-        setBgMode(true);
-        toast('底图取景中：拖动显示原图被裁掉的部分，右下角圆点缩放、Esc 结束');
-      }
+      if (role) { focusRoleField(role); return; }
+      // 空白双击不再进入底图取景，取景请用左侧「在画布中取景」按钮
     });
+  }
+
+  /* 双击文字：聚焦对应文案输入框 */
+  function focusRoleField(role) {
+    var f = FIELD_MAP.filter(function (x) { return x.key === role; })[0];
+    if (!f) return;
+    var el = $(f.sel);
+    if (!el) return;
+    el.focus();
+    el.select();
+  }
+
+  /* Ctrl+Z / Ctrl+E 是否让给浏览器原生行为：
+     只有文本/数字/多行输入需要保留原生撤销；
+     range / color / checkbox / select 聚焦时仍走全局撤销。 */
+  function isTypingTarget(el) {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName !== 'INPUT') return false;
+    var t = (el.type || 'text').toLowerCase();
+    return ['text', 'search', 'email', 'number', 'password', 'tel', 'url'].indexOf(t) >= 0;
   }
 
   /* 方向键微调：1px，Shift 10px */
@@ -2019,7 +2299,7 @@
       if (role === sel) {
         $('#posVal').textContent = roles.length > 1
           ? '已选 ' + roles.length + ' 块'
-          : 'X ' + Math.round(p.dx * 1000) / 10 + ' · Y ' + Math.round(p.dy * 1000) / 10;
+          : fmtPos(p);
       }
     });
     refresh();
@@ -2159,16 +2439,21 @@
     }
   }
 
-  /* ---------------- 一键换版 ---------------- */
+  /* ---------------- 随机换一套 ---------------- */
   function shuffle() {
-    S.layout = pick(PL.ORDER);
+    // 不会抽到当前版式；没有其他可选时才回退
+    var pool = PL.ORDER.filter(function (id) { return id !== S.layout; });
+    S.layout = pick(pool.length ? pool : PL.ORDER);
     S.style.font = pick(Object.keys(PL.FONT_PAIRS));
     S.style.mask = pick(['bottom', 'top', 'full', 'duotone', 'none', 'bottom']);
-    S.style.tone = Math.random() < 0.32 ? 'dark' : 'light';
+    // 明暗跟随底图亮度；没有底图时保持当前明暗
+    if (img && analysis) S.style.tone = PL.toneForLum(analysis.lum);
     S.style.titleScale = 0.92 + Math.random() * 0.42;
     S.style.padding = 0.82 + Math.random() * 0.4;
     S.style.letterSpacing = Math.random() < 0.75 ? 0 : Math.round(Math.random() * 6);
     syncUI(); refresh(); save();
+    var name = PL.TEMPLATES[S.layout] ? PL.TEMPLATES[S.layout].name : S.layout;
+    toast('已换到「' + name + '」，可按 Ctrl+Z 撤销');
   }
 
   /* ---------------- 智能建议（形态 A 本地规则） ----------------
@@ -2176,14 +2461,23 @@
      文案、底图、装饰、分块字体与位移都不动。走 refresh()+save() 让它可撤销。 */
   var advVariant = 0;
   var advSuggestions = [];
+  var advSel = -1;
 
   function suggest() {
     if (!PL.advise) { toast('建议模块未加载'); return; }
     var size = designSize();
-    advSuggestions = PL.advise(analysis || { lum: 0.5, detail: 0, grid: null }, S.content,
+    // 没有底图时明确告知推荐器，避免给出「底图偏亮 / 偏暗」这类不存在的理由
+    var feat = img ? analysis : { noImage: true, lum: 0.5, detail: 0 };
+    advSuggestions = PL.advise(feat || { noImage: true, lum: 0.5, detail: 0 }, S.content,
       { w: size.W, h: size.H }, advVariant);
+    advSel = -1;
     renderAdvCards();
     $('#advPanel').hidden = false;
+  }
+
+  function closeAdvice() {
+    $('#advPanel').hidden = true;
+    advSel = -1;
   }
 
   function applySuggestion(sug) {
@@ -2201,7 +2495,7 @@
     // 应用建议：清掉分块手动色，让所有文字跟随建议的 tone 重算
     clearBlockColors();
     syncUI(); refresh(); save();
-    $('#advPanel').hidden = true;
+    closeAdvice();
     toast('已应用建议：' + (PL.TEMPLATES[S.layout] ? PL.TEMPLATES[S.layout].name : S.layout));
   }
 
@@ -2212,19 +2506,48 @@
     var size = designSize();
     var sc = Math.min(120 / size.W, 150 / size.H);
     advSuggestions.forEach(function (sug, idx) {
-      var card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'advCard';
+      var card = document.createElement('div');
+      card.className = 'advCard' + (idx === advSel ? ' sel' : '');
       card.dataset.idx = idx;
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
       var cv = document.createElement('canvas');
       var name = document.createElement('span');
       name.className = 'advName';
       name.textContent = (idx + 1) + '. ' + (PL.TEMPLATES[sug.layout] ? PL.TEMPLATES[sug.layout].name : sug.layout);
       var why = document.createElement('span');
       why.className = 'advWhy';
-      why.textContent = sug.reasons.map(function (r) { return r.text; }).join(' · ') || '按当前图文匹配';
+      why.textContent = sug.reasons.map(function (r) { return r.text; }).join(' · ') || '按文案长度与画幅匹配';
       card.appendChild(cv); card.appendChild(name); card.appendChild(why);
-      card.addEventListener('click', function () { applySuggestion(sug); });
+      // 缩略图不画装饰贴图；项目里有装饰时明确标注，避免误判
+      if (S.overlays.length) {
+        var badge = document.createElement('span');
+        badge.className = 'advBadge';
+        badge.textContent = '不含装饰';
+        card.appendChild(badge);
+      }
+      var apply = document.createElement('button');
+      apply.type = 'button';
+      apply.className = 'advApply';
+      apply.textContent = '应用这套';
+      apply.addEventListener('click', function (e) {
+        e.stopPropagation();
+        applySuggestion(sug);
+      });
+      card.appendChild(apply);
+      // 单击只选中并高亮，不写入状态；真正应用靠上面的按钮
+      card.addEventListener('click', function () {
+        advSel = idx;
+        box.querySelectorAll('.advCard').forEach(function (c) {
+          c.classList.toggle('sel', c === card);
+        });
+      });
+      card.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          card.click();
+        }
+      });
       box.appendChild(card);
       // 缩略图复用 posterOpts + PL.render，只覆盖版式和 patch 里的样式
       var o = posterOpts();
@@ -2232,6 +2555,62 @@
       o.overlays = [];
       o.style = Object.assign({}, o.style, sug.patch);
       PL.render(cv, o);
+    });
+  }
+
+  /* ---------------- 可访问名称 / 切换态 ----------------
+     给缺少名称的输入控件补 aria-label，名称取界面上的术语。 */
+  function cleanLabelText(node) {
+    if (!node) return '';
+    var c = node.cloneNode(true);
+    c.querySelectorAll('em, output, input').forEach(function (n) { n.remove(); });
+    return c.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function labelTextFor(el) {
+    var ctl = el.closest('.ctl');
+    if (ctl) {
+      var l = ctl.querySelector('.ctlLabel span');
+      if (l) return cleanLabelText(l);
+    }
+    var field = el.closest('.field');
+    if (field) {
+      var sp = field.querySelector('span');
+      if (sp) return cleanLabelText(sp);
+    }
+    return '';
+  }
+
+  function rowLabelFor(el) {
+    var row = el.closest('.rowline');
+    if (row) {
+      var rl = row.querySelector('.rowLabel');
+      if (rl) return cleanLabelText(rl);
+    }
+    return '';
+  }
+
+  function labelInputs() {
+    document.querySelectorAll('input[type="range"], input[type="number"], select').forEach(function (el) {
+      if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return;
+      if (el.id && document.querySelector('label[for="' + el.id + '"]')) return;
+      if (el.closest('label')) return;
+      var name = labelTextFor(el) || el.title || rowLabelFor(el);
+      if (name) el.setAttribute('aria-label', name);
+    });
+  }
+
+  function labelButtons() {
+    document.querySelectorAll('button').forEach(function (b) {
+      if (b.getAttribute('aria-label') || b.getAttribute('aria-labelledby')) return;
+      if ((b.textContent || '').trim()) return;
+      if (b.title) b.setAttribute('aria-label', b.title);
+    });
+  }
+
+  function markPressed(sel) {
+    document.querySelectorAll(sel).forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.classList.contains('on')));
     });
   }
 
@@ -2247,7 +2626,8 @@
     var lk = $('#btnLock');
     if (lk) {
       lk.classList.toggle('on', !!S.lockRatio);
-      lk.textContent = S.lockRatio ? '比例已锁' : '自由比例';
+      lk.setAttribute('aria-pressed', String(!!S.lockRatio));
+      lk.textContent = S.lockRatio ? '锁定比例 开' : '锁定比例 关';
     }
     document.querySelectorAll('#tplGrid .tpl').forEach(function (b) {
       b.classList.toggle('on', b.dataset.id === S.layout);
@@ -2265,6 +2645,12 @@
     $('#o-ls').textContent = S.style.letterSpacing + 'px';
     $('#s-mask').value = Math.round(S.style.maskStrength * 100);
     $('#o-mask').textContent = Math.round(S.style.maskStrength * 100) + '%';
+    // 「无」和「磨砂虚化」不使用强度，禁用滑杆并说明原因
+    var noStrength = S.style.mask === 'none' || S.style.mask === 'blur';
+    $('#s-mask').disabled = noStrength;
+    $('#s-mask').title = noStrength ? '当前遮罩方式不使用强度' : '';
+    var maskNote = $('#maskNote');
+    if (maskNote) maskNote.hidden = !noStrength;
     $('#s-pad').min = Math.round(padBasePx() * 0.7);
     $('#s-pad').max = Math.round(padBasePx() * 1.4);
     $('#s-pad').step = 1;
@@ -2278,6 +2664,11 @@
 
     syncBlocks();
     syncElemList();
+
+    markPressed('#ratioPills button');
+    markPressed('#tplGrid .tpl');
+    markPressed('#fontSeg button, #maskSeg button, #toneSeg button');
+    markPressed('#zFit');
   }
 
   /* ---------------- 缩放 ----------------
@@ -2298,37 +2689,45 @@
   function updateZoomLabel() {
     var pct = $('#zPct'), fitBtn = $('#zFit');
     if (pct) pct.textContent = Math.round(viewScale() * 100) + '%';
-    if (fitBtn) fitBtn.classList.toggle('on', zoom === 0);
+    if (fitBtn) {
+      fitBtn.classList.toggle('on', zoom === 0);
+      fitBtn.setAttribute('aria-pressed', String(zoom === 0));
+    }
   }
 
   function setZoom(z, ax, ay) {
     var stage = $('#stage');
+    var sc = $('#stageScroll') || stage;
     var prev = viewScale();
     zoom = Math.max(0.1, Math.min(4, z));
     drawMain();
     updateOverlay();
     /* 以 (ax, ay) 视口坐标为锚点保持内容不跑偏（Ctrl+滚轮缩放） */
     if (ax !== undefined) {
-      var stR = stage.getBoundingClientRect();
+      var stR = sc.getBoundingClientRect();
       var f = viewScale() / prev;
-      var cox = ax - stR.left + stage.scrollLeft;
-      var coy = ay - stR.top + stage.scrollTop;
-      stage.scrollLeft = Math.max(0, cox * f - (ax - stR.left));
-      stage.scrollTop = Math.max(0, coy * f - (ay - stR.top));
+      var cox = ax - stR.left + sc.scrollLeft;
+      var coy = ay - stR.top + sc.scrollTop;
+      sc.scrollLeft = Math.max(0, cox * f - (ax - stR.left));
+      sc.scrollTop = Math.max(0, coy * f - (ay - stR.top));
     }
   }
 
   function bindZoom() {
     var stage = $('#stage');
     if (!stage) return;
+    var sc = $('#stageScroll') || stage;
     var cur = function () { return viewScale(); };
 
     $('#zIn').addEventListener('click', function () { setZoom(cur() * 1.25); });
     $('#zOut').addEventListener('click', function () { setZoom(cur() / 1.25); });
-    $('#zPct').addEventListener('click', function () { setZoom(1); });
+    $('#zPct').addEventListener('click', function () {
+      if (Math.abs(cur() - 1) < 0.001) { toast('当前已是 100%'); return; }
+      setZoom(1);
+    });
     $('#zFit').addEventListener('click', function () {
       zoom = 0;
-      stage.scrollLeft = 0; stage.scrollTop = 0;
+      sc.scrollLeft = 0; sc.scrollTop = 0;
       drawMain(); updateOverlay();
     });
 
@@ -2337,6 +2736,63 @@
       e.preventDefault();
       setZoom(cur() * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY);
     }, { passive: false });
+  }
+
+  /* 空格 / 中键拖动平移：只在舞台视口内滚动，不触发画布选择。
+     必须监听 pointerdown 而不是 mousedown：画布自己的 pointerdown 会
+     preventDefault()，兼容 mousedown 因此不会被派发，「空格 + 画布内左键」
+     收不到事件，只有画布留白和中键能平移。捕获阶段拦下这次按下后，
+     画布既不做文字拖动也不做框选。 */
+  function bindPan() {
+    var sc = $('#stageScroll');
+    if (!sc) return;
+    var spaceDown = false, pan = null;
+
+    function typing(el) {
+      if (!el) return false;
+      var tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+             tag === 'BUTTON' || tag === 'A' || el.isContentEditable;
+    }
+
+    function endPan() {
+      if (!pan) return;
+      pan = null;
+      sc.classList.remove('panning');
+      if (!spaceDown) sc.classList.remove('panReady');
+    }
+
+    document.addEventListener('keydown', function (e) {
+      if (e.code === 'Space' && !typing(e.target)) {
+        spaceDown = true;
+        if (!pan) sc.classList.add('panReady');
+      }
+    });
+    document.addEventListener('keyup', function (e) {
+      if (e.code === 'Space') {
+        spaceDown = false;
+        if (!pan) sc.classList.remove('panReady');
+      }
+    });
+    window.addEventListener('blur', function () {
+      spaceDown = false; pan = null;
+      sc.classList.remove('panReady', 'panning');
+    });
+
+    sc.addEventListener('pointerdown', function (e) {
+      if (e.button !== 1 && !(e.button === 0 && spaceDown)) return;
+      e.preventDefault();
+      e.stopPropagation();   // 画布不再收到这次按下：不拖文字、不框选
+      pan = { x: e.clientX, y: e.clientY, l: sc.scrollLeft, t: sc.scrollTop };
+      sc.classList.add('panning');
+    }, true);
+    window.addEventListener('pointermove', function (e) {
+      if (!pan) return;
+      sc.scrollLeft = pan.l - (e.clientX - pan.x);
+      sc.scrollTop = pan.t - (e.clientY - pan.y);
+    });
+    window.addEventListener('pointerup', endPan);
+    window.addEventListener('pointercancel', endPan);
   }
 
   /* ---------------- 渲染 ---------------- */
@@ -2385,7 +2841,7 @@
     thumbQueue = {
       list: Array.prototype.slice.call(document.querySelectorAll('#tplGrid .tpl')),
       W: size.W, H: size.H,
-      sc: Math.min(86 / size.W, 104 / size.H),
+      sc: Math.min(118 / size.W, 140 / size.H),
       i: 0
     };
     if (!thumbRaf) thumbRaf = requestAnimationFrame(stepThumbs);
@@ -2425,26 +2881,234 @@
     thumbTimer = setTimeout(drawThumbs, 160);
   }
 
-  /* ---------------- 导出 ---------------- */
+  /* ---------------- 导出 ----------------
+     2× 导出的单边上限取 8192：Chrome 画布硬限约 16384 / 2.68 亿像素，
+     但部分桌面浏览器与显卡在 8192 附近就会静默截断或让 toBlob 返回 null，
+     取一半留余量（对应设计画幅 4096px）。 */
+  var EXPORT_SCALE = 2;
+  var EXPORT_MAX_SIDE = 8192;
+  var exporting = false;
+
+  function exportLimitMsg(W, H) {
+    var ew = W * EXPORT_SCALE, eh = H * EXPORT_SCALE;
+    if (ew <= EXPORT_MAX_SIDE && eh <= EXPORT_MAX_SIDE) return '';
+    var limit = Math.floor(EXPORT_MAX_SIDE / EXPORT_SCALE);
+    return '画布 ' + ew + '×' + eh + ' 超出浏览器上限，请把画幅调到 ' + limit + 'px 以内';
+  }
+
+  /* 按钮 title 始终标明 2× 与实际像素 */
+  function syncExportBtn() {
+    var b = $('#btnExport');
+    if (!b || exporting) return;
+    var s = designSize();
+    b.title = '导出 2× PNG：' + s.W + '×' + s.H + ' → ' +
+              (s.W * EXPORT_SCALE) + '×' + (s.H * EXPORT_SCALE) + ' 像素';
+  }
+
   function exportPNG() {
+    if (exporting) return;   // 防止连点重复下载
     var size = designSize();
     var W = size.W, H = size.H;
+    var blocked = exportLimitMsg(W, H);
+    if (blocked) { toast(blocked); return; }
+
+    var btn = $('#btnExport');
+    var txt = $('#btnExportTxt');
+    exporting = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.title = '正在导出 ' + W * EXPORT_SCALE + '×' + H * EXPORT_SCALE + ' PNG…';
+    }
+    if (txt) txt.textContent = '导出中…';
+    function done() {
+      exporting = false;
+      if (btn) btn.disabled = false;
+      if (txt) txt.textContent = '导出 PNG';
+      syncExportBtn();
+    }
+
     var c = document.createElement('canvas');
     var o = posterOpts();
-    o.w = W; o.h = H; o.scale = 2; o.layout = S.layout;
+    o.w = W; o.h = H; o.scale = EXPORT_SCALE; o.layout = S.layout;
     o.overlays = ovRenderList();
     PL.render(c, o);
-    c.toBlob(function (blob) {
-      if (!blob) { toast('导出失败，请重试'); return; }
-      var a = document.createElement('a');
-      var tag = S.ratio ? S.ratio.replace(':', 'x') : W + 'x' + H;
-      var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + tag + '-' + Date.now() + '.png';
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-      toast('已导出 ' + W * 2 + '×' + H * 2 + ' PNG');
-    }, 'image/png');
+    try {
+      c.toBlob(function (blob) {
+        if (!blob) { toast('导出失败，请重试', true); done(); return; }
+        var a = document.createElement('a');
+        var tag = S.ratio ? S.ratio.replace(':', 'x') : W + 'x' + H;
+        var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + tag + '-' + Date.now() + '.png';
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        toast('已导出 ' + W * EXPORT_SCALE + '×' + H * EXPORT_SCALE + ' PNG');
+        done();
+      }, 'image/png');
+    } catch (e) {
+      toast('导出失败，请重试', true);
+      done();
+    }
+  }
+
+  /* ---------------- 项目备份 / 恢复 ----------------
+     导出 .json 便于把项目整体带走；导入前先校验结构、版本并预解码图片，
+     全部通过才替换当前状态，避免留下半套内容。 */
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+
+  function exportJSON() {
+    var data = {
+      format: 'posterlab.project',
+      version: 1,
+      app: 'PosterLab',
+      savedAt: new Date().toISOString(),
+      state: {
+        ratio: S.ratio,
+        size: { w: S.size.w, h: S.size.h },
+        lockRatio: S.lockRatio,
+        layout: S.layout,
+        content: S.content,
+        style: S.style,
+        imgData: S.imgData || '',
+        overlays: S.overlays,
+        bg: S.bg
+      }
+    };
+    var blob;
+    try {
+      blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    } catch (e) {
+      noticeWarn('导出项目数据失败：数据过大，浏览器无法生成文件。');
+      return;
+    }
+    var d = new Date();
+    var stamp = d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' +
+                pad2(d.getHours()) + pad2(d.getMinutes());
+    var size = designSize();
+    var tag = S.ratio ? S.ratio.replace(':', 'x') : size.W + 'x' + size.H;
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'PosterLab-备份-' + tag + '-' + stamp + '.json';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+    toast('已导出项目数据');
+  }
+
+  /* 导入前把底图与装饰都解码一遍，坏图直接拒绝，不动当前状态 */
+  function checkProjectImages(st, cb) {
+    var urls = [];
+    if (st.imgData) urls.push(st.imgData);
+    st.overlays.forEach(function (o) { urls.push(o.src); });
+    if (!urls.length) { cb(null); return; }
+    var left = urls.length, bad = null;
+    urls.forEach(function (u) {
+      var im = new Image();
+      function done() { if (--left === 0) cb(bad); }
+      im.onload = done;
+      im.onerror = function () { bad = u; done(); };
+      im.src = u;
+    });
+  }
+
+  function importProjectFile(file) {
+    var fr = new FileReader();
+    fr.onerror = function () { noticeWarn('导入失败：文件读取失败，请重试。'); };
+    fr.onload = function () {
+      var data;
+      try {
+        data = JSON.parse(fr.result);
+      } catch (e) {
+        noticeWarn('导入失败：文件不是有效的 JSON。');
+        return;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        noticeWarn('导入失败：文件内容格式不正确。');
+        return;
+      }
+      if (data.format !== 'posterlab.project') {
+        noticeWarn('导入失败：这不是 PosterLab 项目备份文件。');
+        return;
+      }
+      if (data.version !== 1) {
+        noticeWarn('导入失败：项目版本 ' + data.version + ' 不受支持（当前支持版本 1）。');
+        return;
+      }
+      if (!data.state || typeof data.state !== 'object') {
+        noticeWarn('导入失败：备份里缺少项目数据。');
+        return;
+      }
+      var st;
+      try {
+        st = normalizeSaved(data.state);
+      } catch (e) {
+        noticeWarn('导入失败：项目数据字段异常。');
+        return;
+      }
+      checkProjectImages(st, function (bad) {
+        if (bad) {
+          noticeWarn('导入失败：备份里的图片无法解码，已保持当前内容不变。');
+          return;
+        }
+        var lname = PL.TEMPLATES[st.layout] ? PL.TEMPLATES[st.layout].name : st.layout;
+        var desc = '将用备份替换当前画布与存档：\n\n' +
+                   st.size.w + '×' + st.size.h + ' · ' + lname + ' · ' +
+                   (st.imgData ? '含底图' : '无底图') + ' · ' + st.overlays.length + ' 个装饰' +
+                   (data.savedAt ? '\n备份时间：' + data.savedAt : '') + '\n\n确定继续？';
+        if (!window.confirm(desc)) return;
+        commitSegment();
+        applyState({
+          ratio: st.ratio,
+          size: { w: st.size.w, h: st.size.h },
+          lockRatio: st.lockRatio,
+          layout: st.layout,
+          content: Object.assign({}, st.content),
+          style: JSON.parse(JSON.stringify(st.style)),
+          imgData: st.imgData || '',
+          imgFull: st.imgData || '',
+          imgName: st.imgData ? '导入的底图' : '',
+          bg: Object.assign({}, st.bg),
+          overlays: st.overlays.map(function (o) { return Object.assign({}, o); })
+        }, '已导入项目备份');
+      });
+    };
+    fr.readAsText(file);
+  }
+
+  function bindProjectMenu() {
+    var btn = $('#btnProject'), menu = $('#projMenu'), input = $('#jsonInput');
+    if (!btn || !menu || !input) return;
+    function setOpen(open) {
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+    }
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      setOpen(menu.hidden);
+    });
+    document.addEventListener('click', function (e) {
+      if (!menu.hidden && !(e.target.closest && e.target.closest('.projWrap'))) setOpen(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') setOpen(false);
+    });
+    $('#btnExportJson').addEventListener('click', function () { setOpen(false); exportJSON(); });
+    $('#btnImportJson').addEventListener('click', function () { setOpen(false); input.click(); });
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      input.value = '';
+      if (f) importProjectFile(f);
+    });
+  }
+
+  function clearCorruptSave() {
+    try {
+      localStorage.removeItem(KEY);
+    } catch (e) {
+      showStorageIssue(e);
+      return;
+    }
+    hideWarn();
+    toast('已清除损坏的存档');
   }
 
   /* ---------------- 折叠板块 ----------------
@@ -2453,7 +3117,8 @@
 
   function bindFold() {
     var saved = {};
-    try { saved = JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) {}
+    try { saved = JSON.parse(localStorage.getItem(UI_KEY)) || {}; }
+    catch (e) { noticeWarn('无法读取界面偏好设置，已使用默认展开状态。'); }
     var folded = Array.isArray(saved.folded) ? saved.folded : [];
 
     document.querySelectorAll('.panel .sec').forEach(function (sec) {
@@ -2463,14 +3128,30 @@
       var name = h3.textContent;
 
       sec.classList.toggle('folded', folded.indexOf(name) >= 0);
+      head.setAttribute('role', 'button');
+      head.tabIndex = 0;
+      head.setAttribute('aria-expanded', String(!sec.classList.contains('folded')));
 
-      head.addEventListener('click', function () {
+      function toggleSec() {
         sec.classList.toggle('folded');
         var isFolded = sec.classList.contains('folded');
+        head.setAttribute('aria-expanded', String(!isFolded));
         var i = folded.indexOf(name);
         if (isFolded && i < 0) folded.push(name);
         if (!isFolded && i >= 0) folded.splice(i, 1);
-        try { localStorage.setItem(UI_KEY, JSON.stringify({ folded: folded })); } catch (e) {}
+        try { localStorage.setItem(UI_KEY, JSON.stringify({ folded: folded })); }
+        catch (e) {
+          noticeWarn(isQuotaError(e) ? '浏览器存储空间不足，界面偏好设置未保存。'
+                                     : '界面偏好设置未能保存。');
+        }
+      }
+
+      head.addEventListener('click', toggleSec);
+      head.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          toggleSec();
+        }
       });
     });
   }
@@ -2486,15 +3167,20 @@
     buildBlockFonts();
     bindFields();
     bindImage();
+    bindGlobalDrop();
+    bindProjectMenu();
     bindBgControls();
     bindStyleControls();
     bindBlockControls();
     bindSizeControls();
     bindCanvas();
     bindZoom();
+    bindPan();
     bindFold();
     bindOvControls();
     bindAlign();
+    labelInputs();
+    labelButtons();
 
     // 恢复已保存的装饰贴图（异步加载图片后再重绘）
     S.overlays.forEach(function (o) { loadOvImg(o); });
@@ -2502,7 +3188,16 @@
 
     $('#btnShuffle').addEventListener('click', shuffle);
     $('#btnAdvice').addEventListener('click', suggest);
-    $('#btnAdvClose').addEventListener('click', function () { $('#advPanel').hidden = true; });
+    $('#btnAdvClose').addEventListener('click', closeAdvice);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('#advPanel').hidden) closeAdvice();
+    });
+    document.addEventListener('click', function (e) {
+      if (!$('#advPanel').hidden &&
+          !(e.target.closest && e.target.closest('#advPanel')) &&
+          !(e.target.closest && e.target.closest('#btnAdvice'))) closeAdvice();
+    });
+    $('#btnDemoClose').addEventListener('click', closeDemoBar);
     $('#btnAdvMore').addEventListener('click', function () {
       advVariant++;
       suggest();
@@ -2520,30 +3215,60 @@
       var mod = e.ctrlKey || e.metaKey;
       var k = (e.key || '').toLowerCase();
       if (mod && k === 'z') {
-        var ae = document.activeElement;
-        var tag = (ae && ae.tagName) || '';
-        // 输入框里交给浏览器原生撤销（撤销刚打的字/数字），不接管全局历史
-        if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+        // 文本/数字输入里交给浏览器原生撤销；其它控件聚焦时仍撤销画布操作
+        if (isTypingTarget(document.activeElement)) return;
         e.preventDefault();
         if (e.shiftKey) redo(); else undo();
         return;
       }
-      if (mod && k === 'y') { e.preventDefault(); redo(); return; }
-      if (mod && k === 'e') { e.preventDefault(); exportPNG(); return; }
+      if (mod && k === 'y') {
+        if (isTypingTarget(document.activeElement)) return;
+        e.preventDefault(); redo(); return;
+      }
+      if (mod && k === 'e') {
+        // 输入过程中不抢 Ctrl+E，避免打断输入
+        if (isTypingTarget(document.activeElement)) return;
+        e.preventDefault(); exportPNG(); return;
+      }
       nudge(e);
     });
 
     syncHistoryUI();
     syncUI();
     syncBgUI();
+
+    // 首次进入（本地没有任何存档）时说明示例内容，可直接关闭
+    if (!S._restored && !loadCorrupt && !loadReadError) {
+      var demoBar = $('#demoBar'), demoTag = $('#demoTag');
+      if (demoBar) demoBar.hidden = false;
+      if (demoTag) demoTag.hidden = false;
+    }
     drawMain();
     updateOverlay();
     drawThumbs();
 
+    // 先登记历史基线：底图解码是异步的，若等 boot 分支的 histRebase 才登记，
+    // 解码期间用户的操作会因 hist.committed 为空而被当成初始状态，无法撤销。
+    histRebase();
+
+    // 存档异常：明确告知原因和可行动作，而不是静默回到示例
+    if (loadCorrupt) {
+      showWarn('corrupt',
+        '存档已损坏（' + loadCorrupt + '），上次的内容无法恢复。可先导出当前内容备份，或清除损坏存档。',
+        [{ label: '导出当前内容备份', fn: exportJSON },
+         { label: '清除损坏存档', fn: clearCorruptSave }]);
+    } else if (loadReadError) {
+      showWarn('error',
+        '无法读取浏览器存档（' + loadReadError + '），本次以默认内容启动。',
+        [{ label: '导出 PNG', fn: exportPNG },
+         { label: '导出项目数据', fn: exportJSON }]);
+    }
+
     // 恢复上次的底图；首次访问给一张示例图，直接能看到效果
+    // 存档损坏 / 读取失败时不自动写示例图，避免把坏存档直接覆盖掉
     if (S.imgData) {
       loadImage(S.imgData, '上次使用的底图', true, true);
-    } else if (!S._restored) {
+    } else if (!S._restored && !loadCorrupt && !loadReadError) {
       var url = PL.makeSample(37, 900, 1100, 0);
       loadImage(url, '示例底图 #37', false, true);
     }
