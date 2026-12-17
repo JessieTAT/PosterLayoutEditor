@@ -2637,14 +2637,17 @@
     await frames(3);
     var sc = $('#stageScroll'), cv = $('#poster');
 
-    /* --- 72% 档：贴近适应窗口的常用倍率 --- */
+    /* --- 放大到画布可滚动：不写死具体倍率，Chrome 各版本 fit 倍率不同 --- */
     $('#zFit').click();
     await frames(2);
-    for (var i = 0; i < 8 && zoomLabel() !== '72%'; i++) {
+    var scrollable = function () {
+      return sc.scrollHeight > sc.clientHeight + 1 || sc.scrollWidth > sc.clientWidth + 1;
+    };
+    for (var i = 0; i < 12 && !scrollable(); i++) {
       $('#zIn').click();
       await frames(2);
     }
-    ok(zoomLabel() === '72%', '平移 · 缩放到 72%', zoomLabel());
+    ok(scrollable(), '平移 · 放大后画布可滚动（实测 ' + zoomLabel() + '）', zoomLabel());
     sc.scrollTop = 60;
     var s0 = { l: sc.scrollLeft, t: sc.scrollTop };
     var snap0 = panSnapshot();
