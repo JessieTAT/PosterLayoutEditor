@@ -403,6 +403,20 @@
     'p2-remove': function () { return baseState({ imgData: uiFixture() }); },
     'p2-tscale': function () {
       return baseState({ imgData: uiFixture() }, { titleScale: 1.5 });
+    },
+    'fix-align-row': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-align-state': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-align-margin': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-undo-pos': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-size-label': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-img-store': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-font-fail': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-advice-font': function () {
+      /* 带一个自定义字体元信息：上传后的真实字体走 IndexedDB，这里只验证建议不覆盖字体选择 */
+      return baseState({ imgData: uiFixture() }, {
+        font: 'PLFont_Test01',
+        fonts: { PLFont_Test01: { id: 'PLFont_Test01', family: 'PLFont_Test01', name: '自定义测试字体' } }
+      });
     }
   };
 
@@ -2797,6 +2811,251 @@
   }
 
   /* ---------------- 用例注册表 ---------------- */
+  /* =================================================================
+   * 修复回归用例（对齐 / 字体 / 底图存储 / 撤销读数 / 字号消歧）
+   * ================================================================= */
+  function chipOf(role) { return $('#blockChips button[data-role="' + role + '"]'); }
+
+  function blockRectOf(role) {
+    var bs = $('#poster').__blocks || [];
+    for (var i = 0; i < bs.length; i++) if (bs[i].role === role) return bs[i];
+    return null;
+  }
+
+  function fireKey(key) {
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: key, code: key, bubbles: true, cancelable: true
+    }));
+  }
+
+  function fontDbKeys() {
+    return new Promise(function (res) {
+      var q = indexedDB.open('posterlab-fonts', 1);
+      q.onsuccess = function () {
+        try {
+          var g = q.result.transaction('faces', 'readonly').objectStore('faces').getAllKeys();
+          g.onsuccess = function () { res(Array.prototype.slice.call(g.result)); };
+          g.onerror = function () { res(null); };
+        } catch (e) { res(null); }
+      };
+      q.onerror = function () { res(null); };
+    });
+  }
+
+  function storedImgSize() {
+    var s = JSON.parse(localStorage.getItem(KEY) || '{}');
+    return new Promise(function (res) {
+      if (!s.imgData) return res(null);
+      var im = new Image();
+      im.onload = function () { res({ w: im.width, h: im.height }); };
+      im.onerror = function () { res(null); };
+      im.src = s.imgData;
+    });
+  }
+
+  function photoUrl(w, h) {
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    var gr = g.createLinearGradient(0, 0, w, h);
+    gr.addColorStop(0, '#0e1b2a'); gr.addColorStop(1, '#e6d3ae');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+
+  /* 1 · 未选中时对齐行必须真正隐藏 */
+  async function runFixAlignRow() {
+    await document.fonts.ready;
+    await frames(2);
+    var row = $('#alignRow');
+    ok(row.hidden === true, '对齐行 · 未选中时 hidden 属性为 true');
+    ok(getComputedStyle(row).display === 'none', '对齐行 · 未选中时计算样式为 none',
+      getComputedStyle(row).display);
+    var r0 = row.getBoundingClientRect();
+    ok(r0.width === 0 && r0.height === 0, '对齐行 · 未选中时不占位（按钮不可点）', r0.width + '×' + r0.height);
+    chipOf('title').click();
+    await settle();
+    ok(row.hidden === false, '对齐行 · 选中文字块后 hidden 取消');
+    ok(getComputedStyle(row).display !== 'none' && row.getBoundingClientRect().width > 0,
+      '对齐行 · 选中后可见', getComputedStyle(row).display);
+    fireKey('Escape');
+    await settle();
+    ok(row.hidden === true && getComputedStyle(row).display === 'none',
+      '对齐行 · Esc 取消选择后重新隐藏');
+  }
+
+  /* 4 · 当前对齐方式对应按钮 aria-pressed / .on */
+  async function runFixAlignState() {
+    await document.fonts.ready;
+    await frames(2);
+    function state() {
+      var o = {};
+      $$('#alignRow button').forEach(function (b) { o[b.dataset.al] = b.getAttribute('aria-pressed'); });
+      return o;
+    }
+    chipOf('title').click();
+    await settle();
+    var s0 = state();
+    ok(s0.hcenter === 'true' && s0.left === 'false' && s0.right === 'false' &&
+      s0.top === 'false' && s0.bottom === 'false',
+      '对齐态 · 初始为居中（hcenter 按下，其余未按下）', JSON.stringify(s0));
+    $('#alignRow button[data-al="left"]').click();
+    await settle();
+    var s1 = state();
+    ok(s1.left === 'true' && Object.keys(s1).filter(function (k) { return k !== 'left' && s1[k] === 'true'; }).length === 0,
+      '对齐态 · 左对齐后只有「左」按下', JSON.stringify(s1));
+    ok($('#alignRow button[data-al="left"]').classList.contains('on'),
+      '对齐态 · 「左」按钮带 .on');
+    $('#alignRow button[data-al="right"]').click();
+    await settle();
+    var s2 = state();
+    ok(s2.right === 'true' && s2.left === 'false', '对齐态 · 切到右对齐后状态转移', JSON.stringify(s2));
+    chipOf('sub').click();
+    await settle();
+    var s3 = state();
+    ok(s3.hcenter === 'true' && s3.left === 'false' && s3.right === 'false',
+      '对齐态 · 换块后按新块的实际位置刷新', JSON.stringify(s3));
+    chipOf('title').click();
+    await settle();
+    var s4 = state();
+    ok(s4.right === 'true', '对齐态 · 换回原块恢复其对齐态', JSON.stringify(s4));
+  }
+
+  /* 9 · 对齐保留安全边距 */
+  async function runFixAlignMargin() {
+    await document.fonts.ready;
+    await frames(2);
+    chipOf('title').click();
+    await settle();
+    $('#alignRow button[data-al="left"]').click();
+    await settle();
+    var b = blockRectOf('title');
+    ok(b && b.x >= 24, '对齐边距 · 左对齐不贴到 0（≥24）', b ? b.x.toFixed(1) : 'none');
+    ok(b && b.x >= 77, '对齐边距 · 左对齐遵守版式留白（默认约 78px）', b ? b.x.toFixed(1) : 'none');
+    $('#alignRow button[data-al="right"]').click();
+    await settle();
+    b = blockRectOf('title');
+    ok(b && (DESIGN.w - (b.x + b.w)) >= 77, '对齐边距 · 右对齐留出安全边距',
+      b ? (DESIGN.w - (b.x + b.w)).toFixed(1) : 'none');
+    $('#alignRow button[data-al="bottom"]').click();
+    await settle();
+    b = blockRectOf('title');
+    ok(b && (DESIGN.h - (b.y + b.h)) >= 77, '对齐边距 · 下对齐留出安全边距',
+      b ? (DESIGN.h - (b.y + b.h)).toFixed(1) : 'none');
+    ok(/^X [+-]?\d+ px · Y [+-]?\d+ px$/.test($('#posVal').textContent),
+      '对齐边距 · 位置读数格式统一', $('#posVal').textContent);
+  }
+
+  /* 5 · 撤销后位置读数刷新 */
+  async function runFixUndoPos() {
+    await document.fonts.ready;
+    await frames(3);
+    chipOf('title').click();
+    await settle();
+    ok($('#posVal').textContent === 'X 0 px · Y 0 px', '撤销读数 · 起点为 0', $('#posVal').textContent);
+    fireKey('ArrowRight');
+    await settle();
+    ok(/X \+1 px/.test($('#posVal').textContent), '撤销读数 · 方向键后为 +1', $('#posVal').textContent);
+    // 位移走 550ms 防抖提交，等撤销按钮可用再点（与真实用户看到的一致）
+    var canUndo = await waitFor(function () { return $('#btnUndo').disabled === false; }, 3000);
+    ok(canUndo, '撤销读数 · 位移已进入历史（撤销按钮可用）');
+    $('#btnUndo').click();
+    await settle();
+    ok($('#posVal').textContent === 'X 0 px · Y 0 px', '撤销读数 · 撤销并清空选择后回到 0',
+      $('#posVal').textContent);
+    ok($$('#blockChips button.on').length === 0, '撤销读数 · 撤销确实清空了选择',
+      $$('#blockChips button.on').length);
+  }
+
+  /* 8 · 字号名义/实际消歧 */
+  async function runFixSizeLabel() {
+    await document.fonts.ready;
+    await frames(2);
+    chipOf('title').click();
+    await settle();
+    var label = $('#blockBox').textContent;
+    ok(/名义字号/.test(label), '字号消歧 · 块字号标签含「名义字号」');
+    ok(/名义字号/.test($('#panelRight').textContent), '字号消歧 · 标题字号标签含「名义字号」');
+    var sl = $('#s-bsize');
+    sl.value = sl.max;
+    fire(sl, 'input');
+    await settle();
+    var txt = $('#o-bsize').textContent;
+    ok(/实际 \d+px（空间不足自动缩小）/.test(txt), '字号消歧 · 实际值注明压缩原因', txt);
+  }
+
+  /* 3 · 底图存储上限与压缩提示 */
+  async function runFixImgStore() {
+    await document.fonts.ready;
+    await frames(2);
+    ok(await dropDataUrl(photoUrl(2400, 1600), 'big.jpg'), '底图存储 · 大图落图');
+    var big = await waitFor(function () { return $('#imgMeta').textContent === '2400×1600'; }, 8000);
+    ok(big, '底图存储 · 原图尺寸显示 2400×1600', $('#imgMeta').textContent);
+    await waitFor(function () {
+      var s = JSON.parse(localStorage.getItem(KEY) || '{}');
+      return (s.imgData || '').length > 0;
+    }, 5000);
+    var st = await storedImgSize();
+    eq('底图存储 · 超 1920 才压缩到 1920×1280', st, { w: 1920, h: 1280 });
+    ok($('#imgCompressTip').hidden === false &&
+      /已压缩到 1920×1280，导出会放大/.test($('#imgCompressTip').textContent),
+      '底图存储 · 底图区提示压缩与放大', $('#imgCompressTip').textContent);
+    ok(await dropDataUrl(photoUrl(1200, 1600), 'photo.jpg'), '底图存储 · 1200×1600 落图');
+    await waitFor(function () { return $('#imgMeta').textContent === '1200×1600'; }, 8000);
+    await sleep(400);
+    var st2 = await storedImgSize();
+    eq('底图存储 · 1200×1600 原样保存（不再压到 760）', st2, { w: 1200, h: 1600 });
+    ok($('#imgCompressTip').hidden === true, '底图存储 · 未压缩时不显示放大提示',
+      $('#imgCompressTip').textContent);
+  }
+
+  /* 6 · 字体失败提示中文化 + 清理孤儿键 */
+  async function runFixFontFail() {
+    await document.fonts.ready;
+    await frames(2);
+    var bad = new File([new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7])], 'broken.ttf', { type: 'font/ttf' });
+    var dt = new DataTransfer();
+    dt.items.add(bad);
+    $('#fontInput').files = dt.files;
+    fire($('#fontInput'), 'change');
+    var shown = await waitFor(function () {
+      return /无法识别的字体文件/.test($('#toast').textContent);
+    }, 6000);
+    ok(shown, '字体失败 · 中文提示', $('#toast').textContent);
+    ok($('#toast').textContent === '无法识别的字体文件，请换一个 TTF / OTF / TTC / WOFF2 字体。',
+      '字体失败 · 提示文案与规格一致', $('#toast').textContent);
+    eq('字体失败 · 字体库不新增', $$('#fontLib .fontRow').length, 0);
+    var keys = null;
+    for (var i = 0; i < 30; i++) {
+      keys = await fontDbKeys();
+      if (keys && keys.length === 0) break;
+      await sleep(200);
+    }
+    eq('字体失败 · IndexedDB 不留孤儿键', keys, []);
+  }
+
+  /* 2 · 智能建议不覆盖自定义字体 */
+  async function runFixAdviceFont() {
+    await document.fonts.ready;
+    await frames(2);
+    var s0 = JSON.parse(localStorage.getItem(KEY) || '{}');
+    eq('建议字体 · 起点为自定义字体', s0.style.font, 'PLFont_Test01');
+    $('#btnAdvice').click();
+    await settle();
+    var cards = $$('#advCards .advCard');
+    eq('建议字体 · 打开三张建议卡', cards.length, 3);
+    if (!cards.length) return;
+    cards[1].click();
+    await settle();
+    cards[1].querySelector('.advApply').click();
+    await waitFor(function () { return $('#advPanel').hidden; }, 3000);
+    await settle();
+    var s1 = JSON.parse(localStorage.getItem(KEY) || '{}');
+    eq('建议字体 · 应用后仍是自定义字体', s1.style.font, 'PLFont_Test01');
+    ok(/保留自定义字体/.test($('#toast').textContent), '建议字体 · toast 注明保留自定义字体',
+      $('#toast').textContent);
+  }
+
   var CASES = {
     'layouts': { title: '8 种版式渲染 + 缩略图', run: runLayouts },
     'title-px': { title: 'bestFit 标题字号（magazine / minimal / festg）', run: runTitlePx },
@@ -2850,7 +3109,15 @@
     'p2-grid': { title: 'P2 · 版式网格 2 列与导出文案位置', run: runP2Grid },
     'p2-noimg': { title: 'P2 · 无底图启动空态', run: runP2NoImage },
     'p2-remove': { title: 'P2 · 移除底图后的空态', run: runP2RemoveImage },
-    'p2-tscale': { title: 'P2 · 8 版式标题量程与数值上限', run: runP2TitleRange }
+    'p2-tscale': { title: 'P2 · 8 版式标题量程与数值上限', run: runP2TitleRange },
+    'fix-align-row': { title: '修复 · 未选中时对齐行真正隐藏', run: runFixAlignRow },
+    'fix-align-state': { title: '修复 · 对齐按钮选中态同步', run: runFixAlignState },
+    'fix-align-margin': { title: '修复 · 对齐保留安全边距', run: runFixAlignMargin },
+    'fix-undo-pos': { title: '修复 · 撤销后位置读数刷新', run: runFixUndoPos },
+    'fix-size-label': { title: '修复 · 字号名义/实际消歧', run: runFixSizeLabel },
+    'fix-img-store': { title: '修复 · 底图存储上限与压缩提示', run: runFixImgStore },
+    'fix-font-fail': { title: '修复 · 字体失败提示与孤儿键清理', run: runFixFontFail },
+    'fix-advice-font': { title: '修复 · 建议保留自定义字体', run: runFixAdviceFont }
   };
 
   window.__RT = {
