@@ -131,3 +131,21 @@
 新增 `README.md`，补齐本文件 2026-12-10 之后的变更记录，新增 `.gitignore` 忽略 `.workbuddy/`，并把已跟踪的项目记忆文件从 Git 索引移除。Git 历史未重写，工作区文件保留。
 
 本次只改文档与 Git 配置，产品代码未改。
+
+## 2026-12-18 自定义字体
+
+右栏新增字体上传，接受 ttf、otf、woff。上传后可用 FontFace 注册到 document.fonts，字块与字体搭配的下拉里即可选择。字体元信息 `id`、`family`、`name` 存进 `style.fonts`，随 localStorage 和 JSON 存档走；字体二进制单独进 IndexedDB 的 `posterlab-fonts` / `faces`，不进存档，避免 5MB 爆仓。
+
+运行时把字体条目注入 `PL.FAMILIES` 和 `PL.FONT_PAIRS`，这两个对象由渲染层直接引用，因此 `js/render.js` 零改动。预览、缩略图和 2x PNG 导出共用同一套已注册字体。刷新后从 IndexedDB 异步恢复并重新注册；二进制丢失时保留元信息、回落 sans-serif、不阻塞启动。删除字体时调用 `document.fonts.delete()` 真正注销。
+
+实现前先用一次性探针在 `file://` 下验证地基，6/6 通过：FontFace 从 ArrayBuffer 加载、`document.fonts` 注册、canvas 字形宽度确实变化、IndexedDB 读写字节一致。因此不需要 npm、CDN、构建或服务端，双击 `index.html` 仍可用。
+
+### 已知边界
+
+字体二进制不进 JSON 备份，换机器导入项目后需重新上传，元信息仍在但字形回落 sans-serif。未做字符子集化，因为会引入第三方库、破坏零依赖，建议用小体积字体。上传字体通常只有单字重，标题 700 走浏览器合成粗体，非真字重。
+
+### 验证
+
+新增本地回归 `fontcustom.mjs` 并纳入统一入口，成为第 20 套，覆盖上传、state/UI/下拉与 document.fonts、字形宽度变化、刷新持久化、删除注销、无 JS 错误。trae 的 `tests/page-suite.js` 中 `baseStyle()` 增加 `fonts:{}` 适配新默认 state。本地 20/20、trae 49/49（593 断言）全绿；`file://` 双击场景端到端目检无 JS 错误。
+
+改动提交为 `adbcd6d`，尚未推送，等用户发话。

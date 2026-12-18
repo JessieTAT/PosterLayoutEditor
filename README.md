@@ -61,12 +61,12 @@ This is the tracked suite. It needs Node 22 or newer and a local Chrome or Chrom
 node .workbuddy/tmp/run-tests.mjs
 ```
 
-This is a local suite kept outside version control. It needs Node and a local Chrome, and it starts a temporary server on port 8099 if none is running. It currently runs 19 suites.
+This is a local suite kept outside version control. It needs Node and a local Chrome, and it starts a temporary server on port 8099 if none is running. It currently runs 20 suites.
 
 Run both before committing. See `acceptance/REPORT.md` for the latest acceptance result and `acceptance/*.png` for the supporting screenshots.
 
 ## Known boundaries
 
-Fonts come from the operating system. The same project can render differently on another machine.
+Fonts come from the operating system, or you can upload your own ttf, otf, or woff file. Uploaded font binaries live in IndexedDB, not in the JSON backup, so another machine needs the font uploaded again. Full Chinese font files are large; use a small font file. Uploaded fonts usually carry one weight, so bold is synthesized by the browser.
 
 The editor targets desktop Chrome at widths above 430 px. Narrow screens, touch input, Firefox, and Safari are not verified. Real operating-system drag sessions and the system file picker are not covered by the tests.
