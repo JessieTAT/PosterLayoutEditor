@@ -978,6 +978,23 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
 .ovItem.off { opacity: 0.35; }
 .ovDel { top: 3px; right: 3px; }
 
+/* 自定义字体库 */
+.fontList { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fontList:empty { display: none; }
+.fontRow {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 34px; padding: 6px 8px;
+  border: 1px solid var(--line, #2a2a30); border-radius: 7px;
+  background: rgba(255,255,255,0.025); font-size: 12px;
+}
+.fontRow .fontName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fontDel {
+  flex: none; width: 24px; height: 24px; padding: 0;
+  border: 1px solid var(--line, #2a2a30); border-radius: 5px;
+  background: transparent; color: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.fontDel:hover { color: #ff7b6b; border-color: #ff7b6b; }
+
 /* 装饰选框（旋转容器） */
 .ovl .ovSel {
   position: absolute;

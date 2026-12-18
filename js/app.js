@@ -33,6 +33,7 @@
       padding: 1,
       decorOff: false,  // 隐藏版式自带的装饰线 / 框
       sealOff: false,   // 单独隐藏节日版式的印章
+      fonts: {},    // 上传字体元信息：{ id: { id, family, name } }，二进制在 IndexedDB
       blocks: {},   // 分块样式：{ title: { font, scale, hidden } }，跟着文案走
       pos: {}       // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
     },
@@ -91,6 +92,137 @@
   var bgMode = false;  // 底图调整模式：画布拖动 = 平移底图，右下角圆点 = 缩放
   var ovImgs = {};  // 装饰 id → HTMLImageElement
 
+  /* ---------------- 自定义字体 ----------------
+     元信息在 S.style.fonts（随存档走），二进制在 IndexedDB（不进存档，避免爆 5MB）。
+     family 用固定前缀 PLFont_，渲染层靠动态注入 PL.FAMILIES / PL.FONT_PAIRS 识别。 */
+  var FONT_DB = 'posterlab-fonts';
+  var FONT_STORE = 'faces';
+  var fontDB = null;
+  var fontFaces = {};   // id → FontFace，删除时要从 document.fonts 移除
+
+  function openFontDB() {
+    if (fontDB) return Promise.resolve(fontDB);
+    return new Promise(function (res, rej) {
+      var q = indexedDB.open(FONT_DB, 1);
+      q.onupgradeneeded = function () {
+        if (!q.result.objectStoreNames.contains(FONT_STORE)) q.result.createObjectStore(FONT_STORE);
+      };
+      q.onsuccess = function () { fontDB = q.result; res(fontDB); };
+      q.onerror = function () { rej(q.error); };
+    });
+  }
+  function fontBinPut(id, buf) {
+    return openFontDB().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction(FONT_STORE, 'readwrite');
+        tx.objectStore(FONT_STORE).put(buf, id);
+        tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+      });
+    });
+  }
+  function fontBinGet(id) {
+    return openFontDB().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction(FONT_STORE, 'readonly');
+        var q = tx.objectStore(FONT_STORE).get(id);
+        q.onsuccess = function () { res(q.result); };
+        q.onerror = function () { rej(q.error); };
+      });
+    });
+  }
+  function fontBinDel(id) {
+    return openFontDB().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction(FONT_STORE, 'readwrite');
+        tx.objectStore(FONT_STORE).delete(id);
+        tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+      });
+    });
+  }
+
+  function registerFace(meta, buf) {
+    return new Promise(function (res, rej) {
+      var ff = new FontFace(meta.family, buf);
+      ff.load().then(function (loaded) {
+        document.fonts.add(loaded);
+        fontFaces[meta.id] = loaded;
+        res(loaded);
+      }).catch(rej);
+    });
+  }
+
+  // 把字体元信息注进渲染层的两个注册表（对象引用暴露，改了立即生效）
+  function injectFontRegistries() {
+    Object.keys(PL.FONT_PAIRS).forEach(function (k) {
+      if (k.indexOf('PLFont_') === 0) delete PL.FONT_PAIRS[k];
+    });
+    Object.keys(PL.FAMILIES).forEach(function (k) {
+      if (k.indexOf('PLFont_') === 0) delete PL.FAMILIES[k];
+    });
+    Object.keys(S.style.fonts).forEach(function (id) {
+      var m = S.style.fonts[id];
+      var stack = '"' + m.family + '",sans-serif';
+      PL.FAMILIES[id] = { label: m.name, stack: stack };
+      PL.FONT_PAIRS[id] = {
+        label: m.name,
+        title: stack, titleWeight: 700,
+        body: stack, bodyWeight: 400,
+        kicker: stack, kickerWeight: 500
+      };
+    });
+  }
+
+  // 启动恢复：把 IndexedDB 里的字体二进制注册回来，就绪后重绘（元信息/选项在 init 同步阶段已注入）
+  function loadFontBins() {
+    var metas = Object.keys(S.style.fonts).map(function (id) { return S.style.fonts[id]; });
+    if (!metas.length) return;
+    Promise.all(metas.map(function (m) {
+      return fontBinGet(m.id).then(function (buf) {
+        if (!buf) throw new Error('missing binary ' + m.id);
+        return registerFace(m, buf);
+      });
+    })).catch(function (e) {
+      // 二进制丢失（换机器、清缓存）时保留元信息，字形回落到 sans-serif，不阻塞启动
+      console.warn('自定义字体恢复失败：' + (e && e.message));
+    }).then(function () {
+      drawMain(); drawThumbs();
+    });
+  }
+
+  // 上传：读二进制 → 存 IDB → 注 FontFace → 写元信息 → 刷新 UI
+  function addFontFile(file) {
+    var id = 'PLFont_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    var meta = { id: id, family: id, name: file.name.replace(/\.(ttf|otf|woff2?)$/i, '') || file.name };
+    file.arrayBuffer().then(function (buf) {
+      return fontBinPut(id, buf).then(function () { return registerFace(meta, buf); });
+    }).then(function () {
+      S.style.fonts[id] = meta;
+      injectFontRegistries();
+      rebuildFontUI();
+      if ($('#b-font')) $('#b-font').value = id;
+      syncUI(); refresh(); save();
+      toast('已添加字体：' + meta.name);
+    }).catch(function (e) {
+      toast('添加字体失败：' + ((e && e.message) || '无法读取字体文件'), true);
+    });
+  }
+
+  function removeFont(id) {
+    if (!S.style.fonts[id]) return;
+    delete S.style.fonts[id];
+    // 清掉引用：当前全局搭配、以及各块的分块字体
+    if (S.style.font === id) S.style.font = 'editorial';
+    Object.keys(S.style.blocks).forEach(function (role) {
+      if (S.style.blocks[role] && S.style.blocks[role].font === id) delete S.style.blocks[role].font;
+    });
+    if (fontFaces[id]) { document.fonts.delete(fontFaces[id]); delete fontFaces[id]; }
+    injectFontRegistries();
+    rebuildFontUI();
+    syncUI(); refresh(); save();
+    fontBinDel(id).catch(function () {});
+    toast('已删除字体');
+  }
+
   /* ---------------- 状态持久化 ---------------- */
 
   /* 把一份存档对象收敛成可用状态；启动读取和导入项目共用这套校验 */
@@ -120,6 +252,19 @@
         if (typeof v === 'boolean') base.style[k] = v;
       } else if (k === 'blocks' || k === 'pos') {
         if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
+      } else if (k === 'fonts') {
+        // 字体元信息：逐条校验形状，脏字段直接丢，不让坏 id 注进渲染层
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          var clean = {};
+          Object.keys(v).forEach(function (id) {
+            var f = v[id];
+            if (f && typeof f === 'object' && typeof f.family === 'string' &&
+                f.family.indexOf('PLFont_') === 0 && typeof f.name === 'string') {
+              clean[id] = { id: id, family: f.family, name: f.name };
+            }
+          });
+          base.style.fonts = clean;
+        }
       }
     });
     if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
@@ -716,6 +861,9 @@
 
   function buildBlockFonts() {
     var selEl = $('#b-font');
+    if (!selEl) return;
+    var keep = selEl.value;
+    selEl.innerHTML = '';
     var inherit = document.createElement('option');
     inherit.value = '';
     inherit.textContent = '跟随字体搭配';
@@ -726,6 +874,56 @@
       op.textContent = PL.FAMILIES[k].label;
       selEl.appendChild(op);
     });
+    selEl.value = keep;
+  }
+
+  function bindFontControls() {
+    var input = $('#fontInput');
+    if (input) input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (f) addFontFile(f);
+      input.value = '';
+    });
+    var btn = $('#btnAddFont');
+    if (btn) btn.addEventListener('click', function () { if (input) input.click(); });
+  }
+
+  // 字体搭配段 + 字体库列表 + 分块下拉，统一重建
+  function rebuildFontUI() {
+    if ($('#fontSeg')) {
+      $('#fontSeg').innerHTML = '';
+      buildFonts();
+      markPressed('#fontSeg button');
+    }
+    buildBlockFonts();
+    renderFontLib();
+  }
+
+  // 只重绘字体库列表（启动与运行时增删共用）
+  function renderFontLib() {
+    var lib = $('#fontLib');
+    if (!lib) return;
+    lib.innerHTML = '';
+    var metas = Object.keys(S.style.fonts).map(function (id) { return S.style.fonts[id]; });
+    metas.forEach(function (m) {
+      var row = document.createElement('div');
+      row.className = 'fontRow';
+      row.setAttribute('data-fid', m.id);
+      var nm = document.createElement('span');
+      nm.className = 'fontName';
+      nm.textContent = m.name;
+      var del = document.createElement('button');
+      del.className = 'fontDel';
+      del.type = 'button';
+      del.title = '删除字体 ' + m.name;
+      del.textContent = '×';
+      del.addEventListener('click', function () { removeFont(m.id); });
+      row.appendChild(nm);
+      row.appendChild(del);
+      lib.appendChild(row);
+    });
+    var tip = $('#fontEmpty');
+    if (tip) tip.hidden = metas.length > 0;
   }
 
   /* 选中集合工具：sel 始终等于集合最后一个（主选中） */
@@ -3160,11 +3358,13 @@
   function init() {
     buildRatios();
     buildTemplates();
+    injectFontRegistries();   // 自定义字体先注入，buildFonts 才能列出
     buildFonts();
     buildMasks();
     buildTones();
     buildBlockChips();
     buildBlockFonts();
+    renderFontLib();
     bindFields();
     bindImage();
     bindGlobalDrop();
@@ -3179,6 +3379,7 @@
     bindFold();
     bindOvControls();
     bindAlign();
+    bindFontControls();
     labelInputs();
     labelButtons();
 
@@ -3246,6 +3447,7 @@
     drawMain();
     updateOverlay();
     drawThumbs();
+    loadFontBins();   // 自定义字体异步就绪后重绘，预览与导出共用同一批已注册字体
 
     // 先登记历史基线：底图解码是异步的，若等 boot 分支的 histRebase 才登记，
     // 解码期间用户的操作会因 hist.committed 为空而被当成初始状态，无法撤销。

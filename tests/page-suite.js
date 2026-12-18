@@ -222,7 +222,7 @@
     return Object.assign({
       font: 'editorial', titleScale: 1, lineHeight: 1.4, letterSpacing: 0,
       mask: 'bottom', maskStrength: 0.62, grain: false, tone: 'light', accent: '',
-      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}
+      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}, fonts: {}
     }, over || {});
   }
 
