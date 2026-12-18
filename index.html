@@ -76,6 +76,8 @@
         </div>
       </div>
 
+      <p class="miniTip" id="imgCompressTip" hidden></p>
+
       <button class="btn wide ghost" id="btnDemo" type="button">用示例底图试试</button>
 
       <div class="bgTool" id="bgTool" hidden>
@@ -239,7 +241,7 @@
         </div>
 
         <div class="ctl">
-          <div class="ctlLabel"><span>字号</span><span class="valGroup"><output id="o-bsize">—</output><input type="number" id="n-bsize" class="numBox" min="10" max="340" value="40"></span></div>
+          <div class="ctlLabel"><span>字号 <em class="nominalTag">名义字号</em></span><span class="valGroup"><output id="o-bsize">—</output><input type="number" id="n-bsize" class="numBox" min="10" max="340" value="40"></span></div>
           <input type="range" id="s-bsize" min="10" max="340" step="1" value="40">
           <p class="ctlNote" id="multiNote" hidden>多选时不可改字号，请单选</p>
         </div>
@@ -259,7 +261,7 @@
       <div class="secHead"><h3>字号与间距</h3><span class="hint">字号/边距按画布 px 计算</span></div>
 
       <div class="ctl">
-        <div class="ctlLabel"><span>标题字号</span><span class="valGroup"><output id="o-title">113px</output><input type="number" id="n-title" class="numBox" min="24" max="233" value="113"></span></div>
+        <div class="ctlLabel"><span>标题字号 <em class="nominalTag">名义字号</em></span><span class="valGroup"><output id="o-title">113px</output><input type="number" id="n-title" class="numBox" min="24" max="233" value="113"></span></div>
         <input type="range" id="s-title" min="40" max="340" step="1" value="113">
       </div>
 

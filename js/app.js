@@ -192,7 +192,7 @@
   // 上传：读二进制 → 存 IDB → 注 FontFace → 写元信息 → 刷新 UI
   function addFontFile(file) {
     var id = 'PLFont_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
-    var meta = { id: id, family: id, name: file.name.replace(/\.(ttf|otf|woff2?)$/i, '') || file.name };
+    var meta = { id: id, family: id, name: file.name.replace(/\.(ttf|otf|ttc|otc|woff2?)$/i, '') || file.name };
     file.arrayBuffer().then(function (buf) {
       return fontBinPut(id, buf).then(function () { return registerFace(meta, buf); });
     }).then(function () {
@@ -202,8 +202,14 @@
       if ($('#b-font')) $('#b-font').value = id;
       syncUI(); refresh(); save();
       toast('已添加字体：' + meta.name);
-    }).catch(function (e) {
-      toast('添加字体失败：' + ((e && e.message) || '无法读取字体文件'), true);
+    }).catch(function () {
+      // 解析失败 / 写入 IndexedDB 失败：把可能已经写进去的二进制删掉，避免留下孤儿键
+      if (fontFaces[id]) {
+        try { document.fonts.delete(fontFaces[id]); } catch (e) {}
+        delete fontFaces[id];
+      }
+      fontBinDel(id).catch(function () {});
+      toast('无法识别的字体文件，请换一个 TTF / OTF / TTC / WOFF2 字体。', true);
     });
   }
 
@@ -583,6 +589,7 @@
     var want = s.imgData || '';
     if (!want) {
       img = null; imgName = ''; imgSrcFull = ''; analysis = null;
+      imgDownscaled = null;
       $('#dropEmpty').hidden = false;
       $('#dropFilled').hidden = true;
       $('#imgMeta').textContent = '未选择';
@@ -681,9 +688,9 @@
   }
 
   function fmtPx(nom, act) {
-    /* 数字框已显示名义值，这里只标出引擎实际画出来的字号（空间不足被缩小时） */
+    /* 数字框显示名义字号；这里标出引擎实际画出来的字号与原因 */
     if (act && Math.abs(act - nom) > nom * 0.03) {
-      return '<i title="版式空间不够时引擎会自动缩小字号，这里显示最终画出来的大小">实际' + Math.round(act) + 'px</i>';
+      return '<i title="版式空间不够时引擎会自动缩小字号；名义字号是输入值，实际字号是最终画出来的大小">实际 ' + Math.round(act) + 'px（空间不足自动缩小）</i>';
     }
     return '';
   }
@@ -1239,7 +1246,7 @@
 
     $('#blockEmpty').hidden = !!sel;
     $('#blockBox').hidden = !sel;
-    if (!sel) return;
+    if (!sel) { $('#posVal').textContent = 'X 0 px · Y 0 px'; return; }
 
     var b = blockOf(sel);
     $('#b-font').value = b.font || '';
@@ -1465,6 +1472,7 @@
     $('#btnClearImg').addEventListener('click', function (e) {
       e.stopPropagation();
       img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
+      imgDownscaled = null;
       S.bg = { scale: 1, dx: 0, dy: 0 };
       setBgMode(false);
       $('#dropEmpty').hidden = false;
@@ -1563,6 +1571,7 @@
       syncBgUI();
 
       if (!silent) S.imgData = shrinkImage(im);
+      if (!silent) syncImgSizeTip();
       if (!S.style.accent) $('#accentColor').value = normalizeHex(analysis.accent);
       var switched = silent ? '' : autoTone();
       // 用户主动换图：清掉分块手动色，让所有文字跟随新底图重算
@@ -1582,6 +1591,7 @@
       if (boot && S.imgData) {
         // 启动底图解码失败：清掉存档里的坏数据，避免每次启动都失败
         img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
+        imgDownscaled = null;
         S.bg = { scale: 1, dx: 0, dy: 0 };
         setBgMode(false);
         $('#dropEmpty').hidden = false;
@@ -1604,14 +1614,32 @@
   }
 
   /* 存一份小尺寸底图，刷新后仍能看到同样的画面 */
+  /* 存一份底图：最长边 1920、JPEG 0.84，保证刷新后 2× 导出仍有足够像素；
+     只有超过上限才压缩，并在底图区说明「会放大」。 */
+  var IMG_MAX_SIDE = 1920;
+  var imgDownscaled = null;   // 本次会话里被压缩后的尺寸（未压缩为 null）
+
   function shrinkImage(im) {
-    var maxSide = 760;
-    var k = Math.min(1, maxSide / Math.max(im.width, im.height));
+    var k = Math.min(1, IMG_MAX_SIDE / Math.max(im.width, im.height));
     var c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(im.width * k));
     c.height = Math.max(1, Math.round(im.height * k));
     c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    try { return c.toDataURL('image/jpeg', 0.84); } catch (e) { return ''; }
+    imgDownscaled = k < 1 ? { w: c.width, h: c.height } : null;
+    try { return c.toDataURL('image/jpeg', 0.84); } catch (e) { imgDownscaled = null; return ''; }
+  }
+
+  /* 底图区提示：只有真的压过才显示，避免误导 */
+  function syncImgSizeTip() {
+    var tip = $('#imgCompressTip');
+    if (!tip) return;
+    if (imgDownscaled) {
+      tip.hidden = false;
+      tip.textContent = '已压缩到 ' + imgDownscaled.w + '×' + imgDownscaled.h + '，导出会放大';
+    } else {
+      tip.hidden = true;
+      tip.textContent = '';
+    }
   }
 
   /* 底图明暗决定文字明暗：每次换图都按新图重设，与智能建议共用 PL.toneForLum。
@@ -1698,6 +1726,7 @@
       btn.title = has ? '' : '先选择底图，才能调整位置';
       btn.textContent = bgMode ? '✓ 调整中 · 点此结束' : '调整底图位置';
     }
+    syncImgSizeTip();
   }
 
   function applyBgScale(pct, commit) {
@@ -1997,18 +2026,42 @@
     if (!rects.length) return;
     var rb0 = unionBox([sel]);
     var p1 = posOf(sel, true);
-    if (kind === 'left') p1.dx = (p1.dx || 0) - rb0.x0 / unit;
+    /* 对齐保留安全边距：不小于 24 设计 px，也不小于当前版式留白，避免字形贴边被裁 */
+    var m = alignMargin();
+    var bw = rb0.x1 - rb0.x0, bh = rb0.y1 - rb0.y0;
+    if (kind === 'left') p1.dx = (p1.dx || 0) - (rb0.x0 - m) / unit;
     else if (kind === 'hcenter') p1.dx = (p1.dx || 0) - ((rb0.x0 + rb0.x1) / 2 - W.W / 2) / unit;
-    else if (kind === 'right') p1.dx = (p1.dx || 0) - (rb0.x1 - W.W) / unit;
-    else if (kind === 'top') p1.dy = (p1.dy || 0) - rb0.y0 / unit;
+    else if (kind === 'right') p1.dx = (p1.dx || 0) - (rb0.x1 - Math.max(W.W - m, m + bw)) / unit;
+    else if (kind === 'top') p1.dy = (p1.dy || 0) - (rb0.y0 - m) / unit;
     else if (kind === 'vcenter') p1.dy = (p1.dy || 0) - ((rb0.y0 + rb0.y1) / 2 - W.H / 2) / unit;
-    else if (kind === 'bottom') p1.dy = (p1.dy || 0) - (rb0.y1 - W.H) / unit;
+    else if (kind === 'bottom') p1.dy = (p1.dy || 0) - (rb0.y1 - Math.max(W.H - m, m + bh)) / unit;
     else return;
     p1.dx = Math.round((p1.dx || 0) * 1e6) / 1e6;
     p1.dy = Math.round((p1.dy || 0) * 1e6) / 1e6;
-    $('#posVal').textContent = 'X ' + Math.round(p1.dx * 1000) / 10 + ' · Y ' + Math.round(p1.dy * 1000) / 10;
+    $('#posVal').textContent = fmtPos(p1);
     refresh();
     save();
+  }
+
+  /* 对齐安全边距：至少 24 设计 px，且不小于当前版式留白（px） */
+  function alignMargin() {
+    var pad = padBasePx() * (S.style.padding || 1);
+    return Math.max(24, Math.round(pad));
+  }
+
+  /* 当前对齐方式：拿渲染后的实际矩形与安全边距/中线比对，供按钮选中态使用 */
+  function currentAlignKind() {
+    if (!sel || selRoles.length > 1) return '';
+    var b = unionBox([sel]);
+    if (!b) return '';
+    var W = designSize(), m = alignMargin(), tol = 2;
+    if (Math.abs(b.x0 - m) <= tol) return 'left';
+    if (Math.abs(b.x1 - (W.W - m)) <= tol) return 'right';
+    if (Math.abs(b.y0 - m) <= tol) return 'top';
+    if (Math.abs(b.y1 - (W.H - m)) <= tol) return 'bottom';
+    if (Math.abs((b.x0 + b.x1) / 2 - W.W / 2) <= tol) return 'hcenter';
+    if (Math.abs((b.y0 + b.y1) / 2 - W.H / 2) <= tol) return 'vcenter';
+    return '';
   }
 
   function syncAlignRow() {
@@ -2029,7 +2082,11 @@
       : { left: '对齐画布左缘', hcenter: '水平居中', right: '对齐画布右缘',
           top: '对齐画布上缘', vcenter: '垂直居中', bottom: '对齐画布下缘' };
     if (el) {
+      var cur = currentAlignKind();
       el.querySelectorAll('button').forEach(function (b) {
+        var on = !!cur && b.dataset.al === cur;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
         if (titles[b.dataset.al]) b.title = titles[b.dataset.al];
       });
     }
@@ -2681,8 +2738,10 @@
   function applySuggestion(sug) {
     if (!sug || !sug.patch) return;
     var p = sug.patch;
+    /* 用户显式选中的自定义字体优先：建议只改版式与配色，不把字体换回内置搭配 */
+    var keepFont = /^PLFont_/.test(S.style.font || '');
     S.layout = p.layout;
-    S.style.font = p.font;
+    if (!keepFont) S.style.font = p.font;
     S.style.mask = p.mask;
     S.style.maskStrength = p.maskStrength;
     S.style.tone = p.tone;
@@ -2694,7 +2753,8 @@
     clearBlockColors();
     syncUI(); refresh(); save();
     closeAdvice();
-    toast('已应用建议：' + (PL.TEMPLATES[S.layout] ? PL.TEMPLATES[S.layout].name : S.layout));
+    toast('已应用建议：' + (PL.TEMPLATES[S.layout] ? PL.TEMPLATES[S.layout].name : S.layout) +
+      (keepFont ? ' · 保留自定义字体' : ''));
   }
 
   function renderAdvCards() {
@@ -2703,6 +2763,8 @@
     box.innerHTML = '';
     var size = designSize();
     var sc = Math.min(120 / size.W, 150 / size.H);
+    /* 预览必须与「应用」后的结果一致：保留自定义字体时缩略图也用当前字体 */
+    var keepFont = /^PLFont_/.test(S.style.font || '');
     advSuggestions.forEach(function (sug, idx) {
       var card = document.createElement('div');
       card.className = 'advCard' + (idx === advSel ? ' sel' : '');
@@ -2752,6 +2814,7 @@
       o.w = size.W; o.h = size.H; o.scale = sc; o.layout = sug.layout;
       o.overlays = [];
       o.style = Object.assign({}, o.style, sug.patch);
+      if (keepFont) o.style.font = S.style.font;
       PL.render(cv, o);
     });
   }
