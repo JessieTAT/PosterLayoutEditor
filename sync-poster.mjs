@@ -9,6 +9,8 @@
  *   node sync-poster.mjs --repo ~/code/PosterLayoutEditor     # 首次，记住路径
  *   node sync-poster.mjs                                      # 之后直接跑
  *   node sync-poster.mjs --patch ~/Downloads/xxx.patch --test
+ *   node sync-poster.mjs --merge            # 建 PR 后立即 squash 合并
+ *   node sync-poster.mjs --no-pr            # 只推分支，不建 PR
  *   node sync-poster.mjs --dry-run --yes
  *
  * 参数：
@@ -16,15 +18,19 @@
  *   --patch <file>     指定补丁；默认在 ~/Downloads、~/Desktop、当前目录找最新的
  *                      PosterLayoutEditor-*.patch
  *   --message <text>   提交信息（默认 chore: sync cloud patch <时间戳>）
- *   --test             提交前跑 node tests/run-tests.mjs，失败即中止
+ *   --test             提交前跑 node tests/run-tests.mjs，失败即中止；校对阶段复用其结果
+ *   --no-pr            推送后不自动创建 PR（gh 缺失/未登录时也会自动退化为只推分支）
+ *   --merge            建 PR 后执行 gh pr merge --squash --delete-branch（隐含需要建 PR）
  *   --dry-run          只做检查与预览，不建分支、不提交、不推送
  *   --yes              跳过确认（非交互环境必填）
  *   --help             显示帮助
  *
  * 安全约定：不 force push、不改写已有提交；任何失败都切回原分支并删除临时分支。
+ * 推送成功后的 PR/合并失败不触发回滚（推送结果保留），只报告。
  * ===================================================================== */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +55,7 @@ function fail(msg) { console.error('\n' + paint('red', '✗ ' + msg)); }
 
 /* ---------------- 参数 ---------------- */
 function parseArgs(argv) {
-  const out = { repo: '', patch: '', message: '', test: false, dryRun: false, yes: false, help: false };
+  const out = { repo: '', patch: '', message: '', test: false, dryRun: false, yes: false, noPr: false, merge: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--repo') { out.repo = argv[++i] || ''; }
@@ -58,6 +64,8 @@ function parseArgs(argv) {
     else if (a === '--test') out.test = true;
     else if (a === '--dry-run') out.dryRun = true;
     else if (a === '--yes') out.yes = true;
+    else if (a === '--no-pr') out.noPr = true;
+    else if (a === '--merge') out.merge = true;
     else if (a === '--help' || a === '-h') out.help = true;
     else throw new Error('未知参数：' + a);
   }
@@ -73,6 +81,8 @@ function help() {
   --patch <file>    指定补丁文件；默认自动查找最新的 PosterLayoutEditor-*.patch
   --message <text>  提交信息（默认 chore: sync cloud patch <时间戳>）
   --test            提交前运行 node tests/run-tests.mjs，失败即中止
+  --no-pr           推送后不自动创建 PR
+  --merge           建 PR 后执行 gh pr merge --squash --delete-branch
   --dry-run         只检查与预览，不建分支 / 不提交 / 不推送
   --yes             跳过确认（无 TTY 的环境必须加）
   --help            显示本帮助
@@ -231,15 +241,123 @@ function stamp(d = new Date()) {
 
 /* ---------------- 远端链接 ---------------- */
 function compareUrl(repo, branch) {
-  const r = git(repo, ['remote', 'get-url', 'origin']);
-  if (r.status !== 0) return '';
-  let url = r.stdout.trim();
+  // 用原始配置值而不是 get-url：后者会把 insteadOf 重写后的地址吐出来（如本地镜像路径）
+  let raw = mustGitSafe(repo, ['config', '--get', 'remote.origin.url']);
+  if (!raw) {
+    const r = git(repo, ['remote', 'get-url', 'origin']);
+    if (r.status !== 0) return '';
+    raw = r.stdout.trim();
+  }
+  let url = raw;
   let m = /^git@([^:]+):(.+?)(?:\.git)?$/.exec(url);
   if (m) url = 'https://' + m[1] + '/' + m[2].replace(/\.git$/, '');
   url = url.replace(/\.git$/, '');
   m = /^(https?:\/\/[^/]+\/[^/]+\/[^/]+)$/.exec(url);
   if (!m) return '';
-  return m[1] + '/compare/main...' + encodeURIComponent(branch) + '?expand=1';
+  const ref = String(branch).split('/').map(encodeURIComponent).join('/');
+  return m[1] + '/compare/main...' + ref + '?expand=1';
+}
+
+/* ---------------- 校对 / PR ---------------- */
+function sha256File(p) {
+  const h = createHash('sha256');
+  h.update(fs.readFileSync(p));
+  return h.digest('hex');
+}
+
+function head(s, n = 700) {
+  s = (s || '').trim();
+  return s.length > n ? s.slice(0, n) + '\n…' : s;
+}
+
+// 推送后校对：空白 / 语法 / 回归（回归在提交前已跑过则复用结果，代码树同一份）
+function runVerification(repo, files, args, testsPassed) {
+  const out = {
+    whitespace: { pass: true, detail: '' },
+    syntax: { pass: true, checked: [], failed: [] },
+    tests: { state: args.test ? (testsPassed ? 'pass' : 'fail') : 'skipped', detail: '' }
+  };
+
+  const ws = git(repo, ['diff', '--check', 'origin/main', 'HEAD']);
+  if (ws.status !== 0) {
+    out.whitespace.pass = false;
+    out.whitespace.detail = head((ws.stdout || '') + (ws.stderr || ''));
+  }
+
+  files.filter((f) => /\.(m?js)$/i.test(f)).forEach(function (f) {
+    const abs = path.join(repo, f);
+    if (!fs.existsSync(abs)) return; // 补丁里删除的文件不参与语法检查
+    const r = run(process.execPath, ['--check', abs], { cwd: repo });
+    out.syntax.checked.push(f);
+    if (r.status !== 0) {
+      out.syntax.pass = false;
+      out.syntax.failed.push(f + '：' + head((r.stderr || '') + (r.stdout || ''), 400));
+    }
+  });
+  return out;
+}
+
+function buildPrBody(o) {
+  const L = [];
+  L.push('## 云端补丁同步');
+  L.push('');
+  L.push('- 补丁：`' + path.basename(o.patchPath) + '`（' + fmtBytes(o.patchSize) + '，' + o.patchSize + ' 字节）');
+  L.push('- 补丁 sha256：`' + o.patchSha + '`');
+  L.push('- base：`main` @ `' + o.baseSha + '`');
+  L.push('- head：`' + o.branch + '` @ `' + o.headSha + '`');
+  L.push('- 提交：`' + o.msg.replace(/\s*\n\s*/g, ' ') + '`');
+  L.push('');
+  L.push('### 改动文件');
+  L.push('');
+  L.push('| 文件 | 新增 | 删除 |');
+  L.push('| --- | ---: | ---: |');
+  o.files.forEach(function (f) {
+    const c = o.changes[f] || { add: 0, del: 0 };
+    L.push('| `' + f + '` | +' + c.add + ' | -' + c.del + ' |');
+  });
+  L.push('');
+  L.push('### 校对');
+  L.push('');
+  L.push('- 空白检查（`git diff --check`）：' + (o.verify.whitespace.pass ? '通过' : '发现空白问题\n\n```\n' + o.verify.whitespace.detail + '\n```'));
+  if (!o.verify.syntax.checked.length) {
+    L.push('- 语法检查（`node --check`）：无 .js/.mjs 改动，跳过');
+  } else if (o.verify.syntax.pass) {
+    L.push('- 语法检查（`node --check`）：通过（' + o.verify.syntax.checked.length + ' 个文件：' +
+      o.verify.syntax.checked.map((f) => '`' + f + '`').join('、') + '）');
+  } else {
+    L.push('- 语法检查（`node --check`）：失败\n\n```\n' + o.verify.syntax.failed.join('\n\n') + '\n```');
+  }
+  if (o.verify.tests.state === 'pass') {
+    L.push('- 回归测试（`node tests/run-tests.mjs`）：通过（提交前执行，代码树与 head 一致）');
+  } else if (o.verify.tests.state === 'fail') {
+    L.push('- 回归测试（`node tests/run-tests.mjs`）：失败');
+  } else {
+    L.push('- 回归测试（`node tests/run-tests.mjs`）：未运行（未加 `--test`）');
+  }
+  L.push('');
+  L.push('> 由 `sync-poster.mjs` 自动生成。');
+  return L.join('\n');
+}
+
+function ghUsable() {
+  const v = run('gh', ['--version']);
+  if (v.error || v.status !== 0) return { ok: false, reason: '未找到 GitHub CLI（gh）' };
+  const a = run('gh', ['auth', 'status']);
+  if (a.status !== 0) return { ok: false, reason: 'GitHub CLI 未登录' };
+  return { ok: true };
+}
+
+function ghPrCreate(repo, o) {
+  const r = run('gh', ['pr', 'create', '--base', 'main', '--head', o.branch, '--title', o.title, '--body', o.body], { cwd: repo });
+  const text = ((r.stdout || '') + (r.stderr || '')).trim();
+  if (r.status !== 0) return { ok: false, detail: head(text) };
+  const m = /(https?:\/\/\S+\/pull\/\d+)/.exec(text);
+  return { ok: true, url: m ? m[1] : (text.split('\n').filter(Boolean).pop() || '') };
+}
+
+function ghPrMerge(repo, target) {
+  const r = run('gh', ['pr', 'merge', target, '--squash', '--delete-branch'], { cwd: repo });
+  return { ok: r.status === 0, detail: head(((r.stdout || '') + (r.stderr || '')).trim()) };
 }
 
 /* ---------------- 主流程 ---------------- */
@@ -250,6 +368,10 @@ async function main() {
 
   if (typeof fetch !== 'function' || !process.versions.node || Number(process.versions.node.split('.')[0]) < 22) {
     fail('需要 Node ≥ 22（检测到 ' + process.version + '）');
+    return 1;
+  }
+  if (args.merge && args.noPr) {
+    fail('--merge 需要创建 PR，不能与 --no-pr 同时使用');
     return 1;
   }
 
@@ -330,6 +452,9 @@ async function main() {
     console.log('\n' + paint('cyan', 'dry-run：不会创建分支、不会提交、不会推送。'));
     info('将执行：git switch -c ' + branch + ' ' + base + ' && git apply --3way <patch>' +
       (args.test ? ' && node tests/run-tests.mjs' : '') + ' && git commit && git push -u origin HEAD');
+    info('推送后：git diff --check + node --check 校对' +
+      (args.noPr ? '，不创建 PR（--no-pr）' : '，gh 可用时自动创建 PR') +
+      (args.merge ? '，并执行 gh pr merge --squash --delete-branch' : ''));
     return 0;
   }
 
@@ -380,6 +505,7 @@ async function main() {
   ok('git apply --3way 完成');
 
   /* 8. 可选测试 */
+  let testsPassed = false;
   if (args.test) {
     step('运行回归测试');
     const t = run(process.execPath, ['tests/run-tests.mjs'], { cwd: repo, stdio: 'inherit' });
@@ -387,6 +513,7 @@ async function main() {
       rollback('回归测试失败（退出码 ' + t.status + '），已中止提交');
       return 1;
     }
+    testsPassed = true;
     ok('回归测试通过');
   }
 
@@ -429,14 +556,105 @@ async function main() {
   state.pushed = true;
   ok('已推送 ' + branch);
 
+  /* 11. 推送后校对 */
+  step('推送后校对');
+  const verify = runVerification(repo, patch.files, args, testsPassed);
+
+  if (verify.whitespace.pass) {
+    ok('空白检查（git diff --check）：通过');
+  } else {
+    warn('空白检查（git diff --check）发现问题：\n' + verify.whitespace.detail);
+  }
+  if (!verify.syntax.checked.length) {
+    info('语法检查（node --check）：补丁未改动 .js/.mjs，跳过');
+  } else if (verify.syntax.pass) {
+    ok('语法检查（node --check）：通过（' + verify.syntax.checked.length + ' 个文件）');
+  } else {
+    warn('语法检查（node --check）失败：\n' + verify.syntax.failed.join('\n'));
+  }
+  if (verify.tests.state === 'pass') {
+    ok('回归测试：通过（--test，提交前执行，代码树与 HEAD 一致）');
+  } else if (verify.tests.state === 'fail') {
+    warn('回归测试：失败');
+  } else {
+    info('回归测试：未运行（未加 --test）');
+  }
+
+  /* 12. 创建 PR（可跳过） */
   const url = compareUrl(repo, branch);
+  let prUrl = '';
+  let prFailed = false;
+  if (args.noPr) {
+    step('创建 PR');
+    info('已按 --no-pr 跳过自动创建 PR');
+  } else if (verify.tests.state === 'fail') {
+    step('创建 PR');
+    prFailed = true;
+    warn('回归测试失败，不创建 PR（提交流程已按 --test 在提交前拦截，这里属兜底）');
+  } else {
+    step('创建 PR');
+    const gh = ghUsable();
+    if (!gh.ok) {
+      warn(gh.reason + '，已跳过自动创建 PR；推送结果保留');
+      info('需要自动建 PR 时请安装 GitHub CLI 并执行：gh auth login');
+    } else {
+      const body = buildPrBody({
+        patchPath: patchPath,
+        patchSize: patch.size,
+        patchSha: sha256File(patchPath),
+        baseSha: baseSha,
+        branch: branch,
+        headSha: sha,
+        msg: msg,
+        files: patch.files,
+        changes: changes,
+        verify: verify
+      });
+      const pr = ghPrCreate(repo, {
+        branch: branch,
+        title: msg.split('\n')[0],
+        body: body
+      });
+      if (pr.ok) {
+        prUrl = pr.url;
+        ok('已创建 PR：' + (prUrl || branch));
+      } else {
+        prFailed = true;
+        warn('gh pr create 失败：' + pr.detail);
+        info('推送结果保留，可手动用 compare 链接创建 PR');
+      }
+    }
+  }
+
+  /* 13. 可选：合并 PR */
+  let mergeFailed = false;
+  if (args.merge) {
+    step('合并 PR');
+    if (!prUrl) {
+      mergeFailed = true;
+      warn('没有可用的 PR，已跳过 --merge（推送结果保留）');
+    } else {
+      const mg = ghPrMerge(repo, prUrl);
+      if (mg.ok) {
+        ok('已 squash 合并并删除远端分支' + (mg.detail ? '：' + mg.detail : ''));
+      } else {
+        mergeFailed = true;
+        warn('gh pr merge 失败：' + mg.detail);
+        info('PR 与推送结果都保留，未执行 force、未改写提交');
+      }
+    }
+  }
+
+  /* 14. 汇总 */
   console.log('\n' + paint('green', '同步完成'));
   info('远端分支：origin/' + branch);
   info('提交：' + sha + ' ' + msg);
-  if (url) {
-    info('Compare / PR：' + url);
-  } else {
-    warn('无法从 origin 地址推导 compare 链接，请到托管平台手动创建 PR');
+  if (prUrl) info('PR：' + prUrl);
+  if (url) info('Compare：' + url);
+  else warn('无法从 origin 地址推导 compare 链接，请到托管平台手动创建 PR');
+  if (prFailed || mergeFailed) {
+    warn('推送已完成，但 PR/合并环节需要你手动处理（未回滚）');
+    return 1;
   }
   return 0;
 }
