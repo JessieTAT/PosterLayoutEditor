@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-12-16T07:15:34.779Z",
+  "generatedAt": "2026-12-23T08:02:58.719Z",
   "viewport": {
     "width": 1440,
     "height": 900
   },
-  "durationSec": 31.7,
+  "durationSec": 33.4,
   "checks": [
     {
       "name": "首次进入加载示例底图与文案",
       "ok": true,
-      "detail": "900×1100"
+      "detail": "900×1100 / 默认文案正确"
     },
     {
       "name": "首次进入显示示例内容提示条与标记",
@@ -19,7 +19,7 @@
     {
       "name": "示例底图已写入本地存档",
       "ok": true,
-      "detail": "imgData 24KB"
+      "detail": "imgData 82KB"
     },
     {
       "name": "真实键盘改写标题并落盘",
@@ -44,12 +44,12 @@
     {
       "name": "单击建议卡片只高亮",
       "ok": true,
-      "detail": "card=band layout=band"
+      "detail": "card=magazine layout=band"
     },
     {
       "name": "点「应用这套」生效并关闭面板",
       "ok": true,
-      "detail": "band / 期望 band"
+      "detail": "magazine / 期望 magazine"
     },
     {
       "name": "Esc 关闭智能建议",
@@ -64,7 +64,7 @@
     {
       "name": "随机换一套改变了版式",
       "ok": true,
-      "detail": "center → magazine"
+      "detail": "center → festv"
     },
     {
       "name": "随机换一套 toast 含版式名与撤销提示",
@@ -79,17 +79,17 @@
     {
       "name": "多选后执行右对齐写入位移",
       "ok": true,
-      "detail": "{\"magazine\":{\"title\":{\"dx\":0,\"dy\":0},\"sub\":{\"dx\":0.015439,\"dy\":0}}}"
+      "detail": "{\"festv\":{\"title\":{\"dx\":0.097684,\"dy\":0},\"sub\":{\"dx\":0,\"dy\":0}}}"
     },
     {
       "name": "方向键微调 1px",
       "ok": true,
-      "detail": "X 0 px · Y 0 px → X +1 px · Y 0 px"
+      "detail": "X +105 px · Y 0 px → X +106 px · Y 0 px"
     },
     {
       "name": "画布上拖动文字块",
       "ok": true,
-      "detail": "X +1 px · Y 0 px → X +83 px · Y +54 px"
+      "detail": "X +106 px · Y 0 px → X +189 px · Y +55 px"
     },
     {
       "name": "上传装饰图片",
@@ -104,12 +104,12 @@
     {
       "name": "拖动旋转手柄改变装饰角度",
       "ok": true,
-      "detail": "rot=48.8"
+      "detail": "rot=49.1"
     },
     {
       "name": "拖动装饰改变位置",
       "ok": true,
-      "detail": "0.500,0.420 → 0.618,0.483"
+      "detail": "0.500,0.420 → 0.619,0.484"
     },
     {
       "name": "双击装饰旋转归零",
@@ -124,7 +124,7 @@
     {
       "name": "取景模式下拖动画布平移底图",
       "ok": true,
-      "detail": "0,0 → 0.1008,0.0756"
+      "detail": "0,0 → 0.102,0.0765"
     },
     {
       "name": "Esc 退出取景",
@@ -134,7 +134,7 @@
     {
       "name": "放大后缩放比例变化",
       "ok": true,
-      "detail": "72%"
+      "detail": "71%"
     },
     {
       "name": "空格 + 左键在画布上开始平移",
@@ -144,17 +144,17 @@
     {
       "name": "空格 + 左键在画布上拖动产生平移",
       "ok": true,
-      "detail": "0,0 → 0,60"
+      "detail": "0,0 → 1,60"
     },
     {
       "name": "空格 + 拖动画布留白处可平移",
       "ok": true,
-      "detail": "起点 DIV.stageScroll：0,60 → 0,110"
+      "detail": "起点 DIV.stageScroll：1,60 → 1,110"
     },
     {
       "name": "中键拖动平移画布",
       "ok": true,
-      "detail": "0,40 → 0,0"
+      "detail": "1,40 → 0,0"
     },
     {
       "name": "导出中按钮禁用且文案变为导出中…",
@@ -164,7 +164,7 @@
     {
       "name": "导出落盘 PNG",
       "ok": true,
-      "detail": "杂志上下-3x4-1797405317741.png"
+      "detail": "节日竖排-3x4-1798012961127.png"
     },
     {
       "name": "导出 PNG 尺寸为 2× 画布（2160×2880）",
@@ -174,12 +174,12 @@
     {
       "name": "导出文件名规范",
       "ok": true,
-      "detail": "杂志上下-3x4-1797405317741.png"
+      "detail": "节日竖排-3x4-1798012961127.png"
     },
     {
       "name": "导出文件大小合理（> 10KB）",
       "ok": true,
-      "detail": "3014KB"
+      "detail": "8984KB"
     },
     {
       "name": "导出成功提示含实际像素",
@@ -194,12 +194,12 @@
     {
       "name": "备份 JSON 落盘且结构正确",
       "ok": true,
-      "detail": "PosterLab-备份-3x4-20261216-1515.json"
+      "detail": "PosterLab-备份-3x4-20261223-1602.json"
     },
     {
       "name": "恢复 JSON 还原版式与画布",
       "ok": true,
-      "detail": "magazine / 期望 magazine"
+      "detail": "festv / 期望 festv"
     },
     {
       "name": "取消恢复不改状态",
@@ -325,49 +325,49 @@
   "shots": [
     {
       "file": "01-first-visit.png",
-      "bytes": 715197,
-      "w": 1440,
-      "h": 813
+      "bytes": 645152,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "02-advice.png",
-      "bytes": 481716,
-      "w": 1440,
-      "h": 813
+      "bytes": 427658,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "03-multi-align.png",
-      "bytes": 442757,
-      "w": 1440,
-      "h": 813
+      "bytes": 596358,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "04-decor.png",
-      "bytes": 435073,
-      "w": 1440,
-      "h": 813
+      "bytes": 585466,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "07-export.png",
-      "bytes": 470208,
-      "w": 1440,
-      "h": 813
+      "bytes": 613750,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "05-json-menu.png",
-      "bytes": 464434,
-      "w": 1440,
-      "h": 813
+      "bytes": 615519,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "06-empty.png",
-      "bytes": 442460,
-      "w": 1440,
-      "h": 813
+      "bytes": 527875,
+      "w": 1424,
+      "h": 805
     },
     {
       "file": "08-dpr2.png",
-      "bytes": 2784560,
+      "bytes": 2949292,
       "w": 2880,
       "h": 1800
     }

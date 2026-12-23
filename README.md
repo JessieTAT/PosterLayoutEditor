@@ -26,6 +26,10 @@ You can:
 - Undo and redo changes with `Ctrl+Z` and `Ctrl+Y`.
 - Save the project as JSON and restore it later.
 
+## History and snapshot recovery
+
+Undo and redo restore full snapshots, including the background image. Because image decoding is asynchronous, edits made during a restore are still recorded in history. If a restore fails, the current state, image, and history stack are rolled back together so the step being restored is not consumed and retrying undo or redo works. Regression cases `fix-restore-window`, `fix-restore-failure`, `fix-undo-fail-keep`, and `fix-redo-fail-keep` cover this behavior.
+
 ## Where data lives
 
 The editor keeps the current project in `localStorage` under `posterlab.state.v1`. Panel state uses `posterlab.ui.v1`. Nothing is uploaded. Use the **项目** menu to back up or restore a project as a JSON file.
@@ -55,7 +59,7 @@ Two independent suites cover the product. Both drive a real Chrome instance.
 node tests/run-tests.mjs
 ```
 
-This is the tracked suite. It needs Node 22 or newer and a local Chrome or Chromium. It uses only built-in Node modules and the DevTools Protocol. It currently runs 49 cases with 593 assertions. Add `--only <name>` to run one case, or `--list` to see all case names.
+This is the tracked suite. It needs Node 22 or newer and a local Chrome or Chromium. It uses only built-in Node modules and the DevTools Protocol. It currently runs 68 cases with 753 assertions. Add `--only <name>` to run one case, or `--list` to see all case names.
 
 ```
 node .workbuddy/tmp/run-tests.mjs

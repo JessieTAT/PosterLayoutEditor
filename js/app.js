@@ -14,21 +14,21 @@
     lockRatio: true,             // 改宽/高时是否联动另一边
     layout: 'center',
     content: {
-      kicker: '2026 春季新品发布',
-      title: '把春天\n穿在身上',
-      sub: '新季限定系列 · 轻盈面料',
-      body: '以自然为线索，用更轻的质地承载更自由的廓形。3 月 21 日起，全国门店同步开启预售。',
-      footer: 'SPRING / SUMMER 2026'
+      kicker: '独立设计展 · 中国上海',
+      title: '留白\n即是语言',
+      sub: '2026 当代器物与空间展',
+      body: 'Light, material and silence. 以克制的比例与材质对话，邀请观者重新审视日常之物。',
+      footer: 'EXHIBITION / 2026.04 — 06'
     },
     style: {
       font: 'editorial',
       titleScale: 1,
       lineHeight: 1.4,
       letterSpacing: 0,
-      mask: 'bottom',
+      mask: 'none',        // 默认浅调底图不压暗，避免深色文字被渐变吃掉
       maskStrength: 0.62,
       grain: true,
-      tone: 'light',
+      tone: 'dark',        // 浅调示例底图配深色文字
       accent: '',
       padding: 1,
       decorOff: false,  // 隐藏版式自带的装饰线 / 框
@@ -41,12 +41,34 @@
     bg: { scale: 1, dx: 0, dy: 0 }   // 底图变换：相对铺满的倍率 + 位移（以画布短边为单位）
   };
 
+  /* 画布尺寸上下限：与界面输入一致，存档导入也要走同一范围 */
+  var MIN_SIDE = 200, MAX_SIDE = 6000;
+  /* 示例底图种子上限：procedural 色相按 seed*16807 mod 2147483647 线性铺开，
+     上限取一个完整的模周期，种子才能覆盖全色相 */
+  var SAMPLE_SEED_MAX = 127772;
+  /* 存档清洗用的合法角色白名单；必须在 loadState() 之前初始化。
+     用无原型对象，避免 __proto__ / constructor 经原型链混入白名单 */
+  var VALID_ROLES = Object.create(null);
+  PL.ROLES.forEach(function (r) { VALID_ROLES[r.id] = 1; });
+  function hasOwn(obj, key) {
+    return !!(obj && Object.prototype.hasOwnProperty.call(obj, key));
+  }
+
   /* 数值收敛：防止脏存档里的 NaN / 越界值把画面拖坏 */
   function clampNum(v, lo, hi, dflt) {
     v = Number(v);
     if (!isFinite(v)) return dflt;
     return Math.round(Math.min(hi, Math.max(lo, v)) * 1e4) / 1e4;
   }
+  /* 有限数夹取但保留原精度；无效值返回 null，供调用方丢弃或补默认 */
+  function finiteClamp(v, lo, hi) {
+    if (typeof v !== 'number' && typeof v !== 'string') return null;
+    if (typeof v === 'string' && !v.trim()) return null;
+    var n = Number(v);
+    if (!isFinite(n)) return null;
+    return Math.min(hi, Math.max(lo, n));
+  }
+  var COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\))$/;
   function sanitizeBg(b) {
     b = b || {};
     return {
@@ -74,10 +96,18 @@
     maskStrength: [0, 1, 0.62],
     padding: [0.5, 3, 1]
   };
-  var STYLE_STR = { font: 1, mask: 1, tone: 1, accent: 1 };
+  /* 存档里的 style 字符串字段按值域收敛，非法值回落 DEFAULTS。
+     只判 typeof 会让任意字母串注进内部状态，导致 UI 分段无选中态 */
+  var STYLE_STR = {
+    font: function (v, fonts) { return hasOwn(PL.FONT_PAIRS, v) || hasOwn(fonts, v); },
+    mask: function (v) { return MASKS.some(function (m) { return m.id === v; }); },
+    tone: function (v) { return v === 'light' || v === 'dark'; },
+    accent: function (v) { return v === '' || COLOR_RE.test(v); }
+  };
 
   var loadCorrupt = '';     // 存档损坏原因（空字符串 = 正常）
   var loadReadError = '';   // 读取存档异常
+  var imgLoadSeq = 0;       // 底图加载序号：只有最后一次发起的解码能写回全局状态
 
   var S = loadState();
   var img = null;
@@ -231,21 +261,111 @@
 
   /* ---------------- 状态持久化 ---------------- */
 
+  /* 存档里的 blocks / pos / overlays 是嵌套对象，逐层按白名单收敛：
+     只保留引擎真正读的字段，脏条目直接丢，避免 null 或非数值在换图/渲染时抛异常 */
+  function cleanBlocks(v) {
+    var out = {};
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      Object.keys(v).forEach(function (role) {
+        if (!VALID_ROLES[role]) return;
+        var b = v[role];
+        if (!b || typeof b !== 'object' || Array.isArray(b)) return;
+        var clean = {};
+        if (typeof b.font === 'string' && b.font.length <= 128) clean.font = b.font;
+        var sc = finiteClamp(b.scale, 0.25, 3);
+        if (sc !== null) clean.scale = sc;
+        if (typeof b.color === 'string' && COLOR_RE.test(b.color)) clean.color = b.color;
+        if (typeof b.hidden === 'boolean') clean.hidden = b.hidden;
+        if (Object.keys(clean).length) out[role] = clean;
+      });
+    }
+    return out;
+  }
+
+  function cleanPos(v) {
+    var out = {};
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      Object.keys(v).forEach(function (layout) {
+        if (!hasOwn(PL.TEMPLATES, layout)) return;
+        var L = v[layout];
+        if (!L || typeof L !== 'object' || Array.isArray(L)) return;
+        var cleanL = {};
+        Object.keys(L).forEach(function (role) {
+          if (!VALID_ROLES[role]) return;
+          var p = L[role];
+          if (!p || typeof p !== 'object' || Array.isArray(p)) return;
+          var clean = {};
+          var dx = finiteClamp(p.dx, -100, 100), dy = finiteClamp(p.dy, -100, 100);
+          if (dx !== null) clean.dx = dx;
+          if (dy !== null) clean.dy = dy;
+          if (Object.keys(clean).length) cleanL[role] = clean;
+        });
+        if (Object.keys(cleanL).length) out[layout] = cleanL;
+      });
+    }
+    return out;
+  }
+
+  function cleanOverlays(v) {
+    if (!Array.isArray(v)) return [];
+    function nz(val, lo, hi, dflt) {
+      var n = finiteClamp(val, lo, hi);
+      return n === null ? dflt : n;
+    }
+    return v.filter(function (o) {
+      return o && typeof o === 'object' && typeof o.id === 'string' && o.id &&
+             typeof o.src === 'string' && o.src.indexOf('data:image') === 0 &&
+             finiteClamp(o.iw, 1, 100000) !== null && finiteClamp(o.ih, 1, 100000) !== null;
+    }).map(function (o) {
+      var clean = {
+        id: o.id, src: o.src,
+        iw: Math.round(nz(o.iw, 1, 100000, 1)),
+        ih: Math.round(nz(o.ih, 1, 100000, 1)),
+        cx: nz(o.cx, -0.25, 1.25, 0.5),
+        cy: nz(o.cy, -0.25, 1.25, 0.5),
+        size: nz(o.size, 0.04, 2.2, 0.3),
+        rot: nz(o.rot, -36000, 36000, 0)
+      };
+      if (typeof o.hidden === 'boolean') clean.hidden = o.hidden;
+      return clean;
+    });
+  }
+
   /* 把一份存档对象收敛成可用状态；启动读取和导入项目共用这套校验 */
   function normalizeSaved(saved) {
     var base = JSON.parse(JSON.stringify(DEFAULTS));
-    if (saved.ratio && PL.RATIOS[saved.ratio]) base.ratio = saved.ratio;
-    if (saved.size && saved.size.w > 0 && saved.size.h > 0) {
-      base.size = { w: Math.round(saved.size.w), h: Math.round(saved.size.h) };
-    } else if (PL.RATIOS[base.ratio]) {
+    if (saved.ratio && hasOwn(PL.RATIOS, saved.ratio)) base.ratio = saved.ratio;
+    var sw = saved.size ? finiteClamp(saved.size.w, -Infinity, Infinity) : null;
+    var sh = saved.size ? finiteClamp(saved.size.h, -Infinity, Infinity) : null;
+    if (sw !== null && sh !== null && sw > 0 && sh > 0) {
+      base.size = {
+        w: Math.round(Math.min(MAX_SIDE, Math.max(MIN_SIDE, sw))),
+        h: Math.round(Math.min(MAX_SIDE, Math.max(MIN_SIDE, sh)))
+      };
+    } else if (hasOwn(PL.RATIOS, base.ratio)) {
       base.size = { w: PL.RATIOS[base.ratio][0], h: PL.RATIOS[base.ratio][1] };  // 旧存档只有比例
     }
     base.ratio = ratioOf(base.size);
     if (typeof saved.lockRatio === 'boolean') base.lockRatio = saved.lockRatio;
-    if (saved.layout && PL.TEMPLATES[saved.layout]) base.layout = saved.layout;
+    if (saved.layout && hasOwn(PL.TEMPLATES, saved.layout)) base.layout = saved.layout;
     if (saved.content) Object.keys(base.content).forEach(function (k) {
       if (typeof saved.content[k] === 'string') base.content[k] = saved.content[k];
     });
+    // 字体元信息先清洗，再让 font 值域白名单接受合法的自定义字体 id
+    if (saved.style) {
+      var sf = saved.style.fonts;
+      if (sf && typeof sf === 'object' && !Array.isArray(sf)) {
+        var clean = {};
+        Object.keys(sf).forEach(function (id) {
+          var f = sf[id];
+          if (f && typeof f === 'object' && typeof f.family === 'string' &&
+              f.family.indexOf('PLFont_') === 0 && typeof f.name === 'string') {
+            clean[id] = { id: id, family: f.family, name: f.name };
+          }
+        });
+        base.style.fonts = clean;
+      }
+    }
     if (saved.style) Object.keys(base.style).forEach(function (k) {
       var v = saved.style[k];
       if (v === undefined || v === null) return;
@@ -253,36 +373,19 @@
         var rg = STYLE_NUM[k];
         base.style[k] = clampNum(v, rg[0], rg[1], rg[2]);
       } else if (STYLE_STR[k]) {
-        if (typeof v === 'string') base.style[k] = v;
+        if (typeof v === 'string' && STYLE_STR[k](v, base.style.fonts)) base.style[k] = v;
       } else if (k === 'grain' || k === 'decorOff' || k === 'sealOff') {
         if (typeof v === 'boolean') base.style[k] = v;
-      } else if (k === 'blocks' || k === 'pos') {
-        if (v && typeof v === 'object' && !Array.isArray(v)) base.style[k] = v;
-      } else if (k === 'fonts') {
-        // 字体元信息：逐条校验形状，脏字段直接丢，不让坏 id 注进渲染层
-        if (v && typeof v === 'object' && !Array.isArray(v)) {
-          var clean = {};
-          Object.keys(v).forEach(function (id) {
-            var f = v[id];
-            if (f && typeof f === 'object' && typeof f.family === 'string' &&
-                f.family.indexOf('PLFont_') === 0 && typeof f.name === 'string') {
-              clean[id] = { id: id, family: f.family, name: f.name };
-            }
-          });
-          base.style.fonts = clean;
-        }
+      } else if (k === 'blocks') {
+        base.style.blocks = cleanBlocks(v);
+      } else if (k === 'pos') {
+        base.style.pos = cleanPos(v);
       }
     });
     if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
-    if (Array.isArray(saved.overlays)) {
-      base.overlays = saved.overlays.filter(function (o) {
-        return o && typeof o.src === 'string' && o.src.indexOf('data:image') === 0 && o.iw > 0 && o.ih > 0;
-      });
-    }
+    if (Array.isArray(saved.overlays)) base.overlays = cleanOverlays(saved.overlays);
     if (saved.bg && typeof saved.bg === 'object') base.bg = sanitizeBg(saved.bg);
     base._restored = true;
-    if (!base.style.blocks || typeof base.style.blocks !== 'object') base.style.blocks = {};
-    if (!base.style.pos || typeof base.style.pos !== 'object') base.style.pos = {};
     return base;
   }
 
@@ -317,8 +420,6 @@
 
   /* ---------------- 画幅尺寸 ----------------
      画布尺寸可自由输入；ratio 只用于高亮顶部的预设按钮（同比例即算命中） */
-  var MIN_SIDE = 200, MAX_SIDE = 6000;
-
   function ratioOf(size) {
     var keys = Object.keys(PL.RATIOS);
     for (var i = 0; i < keys.length; i++) {
@@ -435,7 +536,7 @@
     undo: [], redo: [],
     committed: null, committedSig: '',
     pendingBefore: null, pendingSig: '',
-    timer: 0, restoring: false
+    timer: 0
   };
 
   function fp(s) {                       // 大字符串指纹：长度 + 头尾，避免每次全量序列化
@@ -472,7 +573,6 @@
   }
 
   function recordChange(instant) {
-    if (hist.restoring) return;
     if (!hist.committed) { hist.committed = snap(); hist.committedSig = stateSig(); }
     var sig = stateSig();
     if (sig !== hist.committedSig) {
@@ -528,26 +628,30 @@
   function undo() {
     commitSegment();
     if (!hist.undo.length) { toast('没有可撤销的操作'); return; }
+    /* 失败回滚要包含刚弹出的这一步，所以先取栈快照再 pop */
+    var oldUndo = hist.undo.slice(), oldRedo = hist.redo.slice();
     var prev = hist.undo.pop();
     hist.redo.push(hist.committed || snap());
-    applyState(prev, '已撤销 · Ctrl+Shift+Z 重做');
+    applyState(prev, '已撤销 · Ctrl+Shift+Z 重做', function () {
+      hist.undo = oldUndo; hist.redo = oldRedo;
+    });
   }
 
   function redo() {
     commitSegment();
     if (!hist.redo.length) { toast('没有可重做的操作'); return; }
+    var oldUndo = hist.undo.slice(), oldRedo = hist.redo.slice();
     var next = hist.redo.pop();
     hist.undo.push(hist.committed || snap());
-    applyState(next, '已重做');
+    applyState(next, '已重做', function () {
+      hist.undo = oldUndo; hist.redo = oldRedo;
+    });
   }
 
-  /* 恢复快照：图片解码异步完成前不重建界面，避免闪一下旧画面 */
+  /* 恢复快照：把目标写入 S，但界面等图片解码完成后统一重建，避免闪旧画面。
+     历史基线在写入 S 的同一刻换成目标状态；恢复窗口内的用户编辑仍能正常入栈。 */
   var restoreToken = 0;
-  function applyState(s, msg) {
-    var my = ++restoreToken;      // 连续按 Ctrl+Z 时，只让最后一次恢复生效
-    hist.restoring = true;
-    var oldW = S.size.w, oldH = S.size.h;
-
+  function adoptSnapshot(s) {
     S.ratio = s.ratio;
     S.size = { w: s.size.w, h: s.size.h };
     S.lockRatio = s.lockRatio;
@@ -558,36 +662,87 @@
     if (!S.style.pos) S.style.pos = {};
     S.imgData = s.imgData || '';
     imgName = s.imgName || '';
+    imgSrcFull = s.imgFull || s.imgData || '';
     S.bg = sanitizeBg(s.bg);
     S.overlays = s.overlays.map(function (o) { return Object.assign({}, o); });
     bgMode = false;
+  }
 
+  function applyState(s, msg, onFail) {
+    var my = ++restoreToken;      // 连续按 Ctrl+Z 时，只让最后一次恢复生效
+    ++imgLoadSeq;                 // 作废仍在解码的旧底图，避免它覆盖本次恢复
+    var oldW = S.size.w, oldH = S.size.h;
+    var before = snap();
+    var prevImg = img, prevAnalysis = analysis, prevDown = imgDownscaled, prevOvImgs = ovImgs;
+
+    adoptSnapshot(s);
     if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
     clearSel();
 
-    var left = 2;
+    clearTimeout(hist.timer);
+    hist.timer = 0;
+    hist.pendingBefore = null;
+    hist.committed = snap();
+    hist.committedSig = stateSig();
+    syncHistoryUI();
+
+    var left = 2, settled = false;
     function done() {
-      if (my !== restoreToken || --left > 0) return;
-      hist.committed = snap();
-      hist.committedSig = stateSig();
-      hist.pendingBefore = null;
+      if (my !== restoreToken || settled || --left > 0) return;
+      settled = true;
       syncFields();
       syncUI();
       syncBgUI();
       syncOvList();
-      refresh();       // restoring 期间不登记历史
+      refresh();
       writeState();
       syncHistoryUI();
-      hist.restoring = false;
       toast(msg);
     }
-    restoreBaseImage(s, done);
-    ensureOvImgs(done);
+    function fail() {
+      if (my !== restoreToken || settled) return;
+      settled = true;
+      adoptSnapshot(before);
+      img = prevImg; analysis = prevAnalysis; imgDownscaled = prevDown; ovImgs = prevOvImgs;
+      if (imgSrcFull) {
+        $('#thumb').src = imgSrcFull;
+        $('#dropEmpty').hidden = true;
+        $('#dropFilled').hidden = false;
+        $('#imgMeta').textContent = (img ? img.width : 0) + '×' + (img ? img.height : 0);
+      } else {
+        $('#thumb').removeAttribute('src');
+        $('#dropEmpty').hidden = false;
+        $('#dropFilled').hidden = true;
+        $('#imgMeta').textContent = '未选择';
+      }
+      clearSel();
+      clearTimeout(hist.timer);
+      hist.timer = 0;
+      hist.pendingBefore = null;
+      hist.committed = snap();
+      hist.committedSig = stateSig();
+      syncFields();
+      syncUI();
+      syncBgUI();
+      syncOvList();
+      refresh();
+      writeState();
+      if (onFail) onFail();
+      syncHistoryUI();
+      toast('恢复失败，已保持当前内容', true);
+    }
+    try {
+      restoreBaseImage(s, done, fail);
+      ensureOvImgs(done);
+    } catch (e) {
+      fail();
+    }
   }
 
-  function restoreBaseImage(s, cb) {
+  function restoreBaseImage(s, cb, fail) {
     var want = s.imgData || '';
     if (!want) {
+      ++imgLoadSeq;
       img = null; imgName = ''; imgSrcFull = ''; analysis = null;
       imgDownscaled = null;
       $('#dropEmpty').hidden = false;
@@ -598,8 +753,8 @@
       return;
     }
     var full = s.imgFull || want;
-    if (img && imgSrcFull === full) { cb(); return; }   // 同一张图，不重新解码
-    loadImage(full, s.imgName || '底图', true, false, cb);
+    if (img && img.__fullSrc === full) { cb(); return; }   // 同一张图，不重新解码
+    loadImage(full, s.imgName || '底图', true, false, cb, undefined, fail);
   }
 
   function ensureOvImgs(cb) {
@@ -632,7 +787,7 @@
     S.style.pos = {};
     if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
     clearSel();
-    syncUI(); refresh(); save();
+    syncUI(); autoTone(); refresh(); save();   // tone 跟随保留的底图，不强行回出厂明暗
     toast('已恢复默认版式与画幅：3:4 · 1080×1440 · 居中聚焦 · 默认字体配色，可按 Ctrl+Z 撤销');
   }
 
@@ -1471,6 +1626,7 @@
     $('#btnReplace').addEventListener('click', function (e) { e.stopPropagation(); input.click(); });
     $('#btnClearImg').addEventListener('click', function (e) {
       e.stopPropagation();
+      ++imgLoadSeq;   // 作废在途解码，防止旧图在移除后又冒出来
       img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
       imgDownscaled = null;
       S.bg = { scale: 1, dx: 0, dy: 0 };
@@ -1484,7 +1640,9 @@
     });
 
     $('#btnDemo').addEventListener('click', function () {
-      var seed = Math.floor(Math.random() * 9000) + 100;
+      // procedural 的色相由 rng 首值决定：hue ≈ (seed*16807 % M) / M * 360，
+      // 种子必须铺满 1..127772 才能让色相覆盖全 360°，旧范围 100..9199 只有 0°~25°
+      var seed = Math.floor(Math.random() * SAMPLE_SEED_MAX) + 1;
       var url = PL.makeSample(seed, 900, 1100, Math.floor(Math.random() * 3));
       loadImage(url, '示例底图 #' + seed);
     });
@@ -1492,9 +1650,10 @@
 
   function setImageFromFile(file) {
     if (!isImageFile(file)) { toast('只支持 JPG / PNG / WebP 图片', true); return; }
+    var my = ++imgLoadSeq;   // 读取阶段就占位，慢 FileReader 不会覆盖后选的图
     var r = new FileReader();
     r.onerror = function () { toast('图片读取失败，换一张试试', true); };
-    r.onload = function (e) { loadImage(e.target.result, file.name); };
+    r.onload = function (e) { loadImage(e.target.result, file.name, false, false, null, my); };
     r.readAsDataURL(file);
   }
 
@@ -1552,42 +1711,58 @@
     });
   }
 
-  /* boot：启动时的初始底图，只重设历史基线、不算一步可撤销操作 */
-  function loadImage(src, name, silent, boot, onDone) {
+  /* 底图解码是异步的：快速连续换图 / 移除 / 撤销时，旧请求可能后完成。
+     用 imgLoadSeq 保证只有最后一次发起的请求能改状态；过期的回调仍调 onDone
+     让 applyState 的收尾计数不卡住（它有自己的 restoreToken 校验）。
+     boot：启动时的初始底图，只重设历史基线、不算一步可撤销操作 */
+  function loadImage(src, name, silent, boot, onDone, ticket, onFail) {
+    var my = ticket != null ? ticket : ++imgLoadSeq;
+    function stale() { return my !== imgLoadSeq; }
     var im = new Image();
     im.onload = function () {
-      // 启动底图解码期间用户可能已经改过内容：先结算这些未提交的操作，
-      // 否则下面的 histRebase 会把它们从历史里清掉（界面已变，却撤销不回去）。
-      if (boot) commitSegment();
-      img = im;
-      imgName = name || '底图';
-      imgSrcFull = src;
-      analysis = PL.analyze(im);
+      if (stale()) { if (onDone) onDone(); return; }
+      try {
+        // 启动底图解码期间用户可能已经改过内容：先结算这些未提交的操作，
+        // 否则下面的 histRebase 会把它们从历史里清掉（界面已变，却撤销不回去）。
+        if (boot) commitSegment();
+        var an = PL.analyze(im);
+        im.__fullSrc = src;
+        img = im;
+        imgName = name || '底图';
+        imgSrcFull = src;
+        analysis = an;
 
-      $('#thumb').src = src;
-      $('#dropEmpty').hidden = true;
-      $('#dropFilled').hidden = false;
-      $('#imgMeta').textContent = im.width + '×' + im.height;
-      syncBgUI();
+        $('#thumb').src = src;
+        $('#dropEmpty').hidden = true;
+        $('#dropFilled').hidden = false;
+        $('#imgMeta').textContent = im.width + '×' + im.height;
+        syncBgUI();
 
-      if (!silent) S.imgData = shrinkImage(im);
-      if (!silent) syncImgSizeTip();
-      if (!S.style.accent) $('#accentColor').value = normalizeHex(analysis.accent);
-      var switched = silent ? '' : autoTone();
-      // 用户主动换图：清掉分块手动色，让所有文字跟随新底图重算
-      if (!silent) clearBlockColors();
-      refresh();
-      if (switched) toast(switched);
+        if (!silent) S.imgData = shrinkImage(im);
+        if (!silent) syncImgSizeTip();
+        if (!S.style.accent) syncAccentInput();
+        var switched = silent ? '' : autoTone();
+        // 用户主动换图：清掉分块手动色，让所有文字跟随新底图重算
+        if (!silent) clearBlockColors();
+        refresh();
+        if (switched) toast(switched);
 
-      // 上传/换图以前不会主动落盘，下一次操作才顺带保存；这里补上
-      if (!silent) {
-        if (boot) { writeState(); syncBlocks(); }
-        else save();
+        // 上传/换图以前不会主动落盘，下一次操作才顺带保存；这里补上
+        if (!silent) {
+          if (boot) { writeState(); syncBlocks(); }
+          else save();
+        }
+        if (boot) histRebase();
+      } catch (e) {
+        if (onFail) { onFail(e); return; }
+        toast('图片处理失败，请换一张图片', true);
+        return;
       }
-      if (boot) histRebase();
       if (onDone) onDone();
     };
     im.onerror = function () {
+      if (stale()) { if (onDone) onDone(); return; }
+      if (onFail) { onFail(new Error('image decode failed')); return; }
       if (boot && S.imgData) {
         // 启动底图解码失败：清掉存档里的坏数据，避免每次启动都失败
         img = null; imgName = ''; imgSrcFull = ''; analysis = null; S.imgData = '';
@@ -1667,6 +1842,14 @@
   function themeInk() {
     var pal = PL.buildPalette ? PL.buildPalette(S.style, analysis) : null;
     return pal && pal.ink ? normalizeHex(pal.ink) : '#ffffff';
+  }
+
+  /* 自动强调色与画布共用 buildPalette 的对比度收敛结果；手动色仍原样显示。 */
+  function syncAccentInput() {
+    if (S.style.accent) $('#accentColor').value = normalizeHex(S.style.accent);
+    else if (analysis && PL.buildPalette) {
+      $('#accentColor').value = normalizeHex(PL.buildPalette(S.style, analysis).accent);
+    }
   }
 
   /* 把 ink2/ink3 这类带透明度的字色合成到主题底色上，得到 color input 能显示的实色。 */
@@ -2648,7 +2831,7 @@
 
     $('#btnAutoAccent').addEventListener('click', function () {
       S.style.accent = '';
-      if (analysis) $('#accentColor').value = normalizeHex(analysis.accent);
+      if (analysis) syncAccentInput();
       refresh(); save();
       toast(analysis ? '已从底图取色' : '先上传一张底图，再取色');
     });
@@ -2920,8 +3103,7 @@
     $('#grainChk').checked = !!S.style.grain;
     syncSizeUI();
 
-    if (S.style.accent) $('#accentColor').value = normalizeHex(S.style.accent);
-    else if (analysis) $('#accentColor').value = normalizeHex(analysis.accent);
+    syncAccentInput();
 
     syncBlocks();
     syncElemList();
@@ -3181,34 +3363,44 @@
       btn.title = '正在导出 ' + W * EXPORT_SCALE + '×' + H * EXPORT_SCALE + ' PNG…';
     }
     if (txt) txt.textContent = '导出中…';
+    var settled = false;
     function done() {
+      if (settled) return;
+      settled = true;
       exporting = false;
       if (btn) btn.disabled = false;
       if (txt) txt.textContent = '导出 PNG';
       syncExportBtn();
     }
+    function fail() {
+      done();   // 先复位按钮，再提示，保证任何异常都不会把导出永久锁死
+      toast('导出失败，请重试', true);
+    }
 
-    var c = document.createElement('canvas');
-    var o = posterOpts();
-    o.w = W; o.h = H; o.scale = EXPORT_SCALE; o.layout = S.layout;
-    o.overlays = ovRenderList();
-    PL.render(c, o);
     try {
+      var c = document.createElement('canvas');
+      var o = posterOpts();
+      o.w = W; o.h = H; o.scale = EXPORT_SCALE; o.layout = S.layout;
+      o.overlays = ovRenderList();
+      PL.render(c, o);
       c.toBlob(function (blob) {
-        if (!blob) { toast('导出失败，请重试', true); done(); return; }
-        var a = document.createElement('a');
-        var tag = S.ratio ? S.ratio.replace(':', 'x') : W + 'x' + H;
-        var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + tag + '-' + Date.now() + '.png';
-        a.href = URL.createObjectURL(blob);
-        a.download = name;
-        a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-        toast('已导出 ' + W * EXPORT_SCALE + '×' + H * EXPORT_SCALE + ' PNG');
-        done();
+        if (!blob) { fail(); return; }
+        try {
+          var a = document.createElement('a');
+          var tag = S.ratio ? S.ratio.replace(':', 'x') : W + 'x' + H;
+          var name = (PL.TEMPLATES[S.layout].name || 'poster') + '-' + tag + '-' + Date.now() + '.png';
+          a.href = URL.createObjectURL(blob);
+          a.download = name;
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+          toast('已导出 ' + W * EXPORT_SCALE + '×' + H * EXPORT_SCALE + ' PNG');
+          done();
+        } catch (e) {
+          fail();
+        }
       }, 'image/png');
     } catch (e) {
-      toast('导出失败，请重试', true);
-      done();
+      fail();
     }
   }
 
@@ -3534,8 +3726,8 @@
     if (S.imgData) {
       loadImage(S.imgData, '上次使用的底图', true, true);
     } else if (!S._restored && !loadCorrupt && !loadReadError) {
-      var url = PL.makeSample(37, 900, 1100, 0);
-      loadImage(url, '示例底图 #37', false, true);
+      var url = PL.makeSample(62112, 900, 1100, 2);
+      loadImage(url, '示例底图 #62112', false, true);
     }
 
     var t = 0;

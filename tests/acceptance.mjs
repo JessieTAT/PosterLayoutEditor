@@ -31,15 +31,29 @@ fs.mkdirSync(OUT, { recursive: true });
 
 /* ---------------- Chrome 定位（与回归一致） ---------------- */
 function findChrome() {
-  const cands = [
-    process.env.CHROME_BIN,
-    '/opt/google/chrome/chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser'
-  ].filter(Boolean);
-  for (const c of cands) {
-    try { if (fs.existsSync(c)) return c; } catch (e) {}
+  const cands = [process.env.CHROME_BIN];
+  if (process.platform === 'win32') {
+    cands.push(
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+    );
+  } else if (process.platform === 'darwin') {
+    cands.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+    );
+  } else {
+    cands.push(
+      '/opt/google/chrome/chrome',
+      '/usr/bin/google-chrome',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser'
+    );
+  }
+  for (const c of cands.filter(Boolean)) {
+    try { if (path.isAbsolute(c) ? fs.existsSync(c) : true) return c; } catch (e) {}
   }
   return null;
 }
@@ -170,15 +184,15 @@ function baseState(over, styleOver) {
     lockRatio: true,
     layout: 'center',
     content: {
-      kicker: '2026 春季新品发布',
-      title: '把春天\n穿在身上',
-      sub: '新季限定系列 · 轻盈面料',
-      body: '以自然为线索，用更轻的质地承载更自由的廓形。3 月 21 日起，全国门店同步开启预售。',
-      footer: 'SPRING / SUMMER 2026'
+      kicker: '独立设计展 · 中国上海',
+      title: '留白\n即是语言',
+      sub: '2026 当代器物与空间展',
+      body: 'Light, material and silence. 以克制的比例与材质对话，邀请观者重新审视日常之物。',
+      footer: 'EXHIBITION / 2026.04 — 06'
     },
     style: Object.assign({
       font: 'editorial', titleScale: 1, lineHeight: 1.4, letterSpacing: 0,
-      mask: 'bottom', maskStrength: 0.62, grain: true, tone: 'light', accent: '',
+      mask: 'none', maskStrength: 0.62, grain: true, tone: 'dark', accent: '',
       padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}
     }, styleOver || {}),
     imgData: '',
@@ -365,8 +379,11 @@ async function main() {
   const sampleOk = await poll(async () => await ev(
     `!document.querySelector('#dropFilled').hidden &&
      document.querySelector('#thumb').complete`), 15000);
-  check('首次进入加载示例底图与文案', sampleOk,
-    await ev(`document.querySelector('#imgMeta').textContent`));
+  const titleOk = await ev(
+    `document.querySelector('#f-title').value === '留白\\n即是语言'`);
+  check('首次进入加载示例底图与文案', sampleOk && titleOk,
+    (await ev(`document.querySelector('#imgMeta').textContent`)) +
+    (titleOk ? ' / 默认文案正确' : ' / 默认文案不符'));
   check('首次进入显示示例内容提示条与标记', await ev(
     `!document.querySelector('#demoBar').hidden && !document.querySelector('#demoTag').hidden`));
   const st0 = await state();
@@ -468,7 +485,9 @@ async function main() {
   await key('ArrowRight', 'ArrowRight', 39);
   await sleep(500);
   const pos1 = await ev(`document.querySelector('#posVal').textContent`);
-  check('方向键微调 1px', /X .*1 px/.test(pos1) && pos0 !== pos1, pos0 + ' → ' + pos1);
+  const xOf = (s) => { const m = /X ([+-]?\d+) px/.exec(s); return m ? parseInt(m[1], 10) : NaN; };
+  check('方向键微调 1px', isFinite(xOf(pos0)) && xOf(pos1) - xOf(pos0) === 1,
+    pos0 + ' → ' + pos1);
 
   const block = await ev(`(function(){var b=(document.querySelector('#poster').__blocks||[])
     .filter(function(x){return x.role==='title';})[0];

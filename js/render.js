@@ -104,6 +104,35 @@
     return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + clamp(a, 0, 1).toFixed(3) + ')';
   }
 
+  function relativeLuminance(rgb) {
+    var v = rgb.map(function (x) {
+      x /= 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+
+  function contrastRatio(a, b) {
+    var la = relativeLuminance(a), lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  /* 只调整自动强调色：保留色相/饱和度，在整数明度档位中找离原色最近、
+     且对目标 panel 达到 WCAG AA 4.5:1 的颜色。手动强调色不走这里。 */
+  function readableAccent(color, panel) {
+    if (contrastRatio(hexToRgb(color), hexToRgb(panel)) >= 4.5) return color;
+    var hsl = rgbToHsl.apply(null, hexToRgb(color));
+    var best = color, bestDist = Infinity;
+    for (var i = 0; i <= 100; i++) {
+      var candidate = hslCss(hsl[0], hsl[1], i / 100);
+      if (contrastRatio(hexToRgb(candidate), hexToRgb(panel)) >= 4.5) {
+        var dist = Math.abs(i / 100 - hsl[2]);
+        if (dist < bestDist) { best = candidate; bestDist = dist; }
+      }
+    }
+    return best;
+  }
+
   /* ---------------- 底图分析（自动取色） ---------------- */
   function analyze(img) {
     var N = 44;
@@ -633,16 +662,17 @@
 
   function buildPalette(style, an) {
     var light = style.tone !== 'dark';
-    // 强调色直接用用户看到的值：手动取色是 hex，自动取色是 analyze() 产出的 hsl 字符串。
-    // analyze() 取色时已把它夹到中明度区间；这里再按 tone 夹一次只会让画布颜色和输入框对不上。
+    var panel = light ? '#0b0b0d' : '#f2efe6';
+    // 手动取色必须与输入框一致；只有自动取色按文字所在 panel 收敛可读性。
     var accent = style.accent || (an && an.accent) || '#ff5a3c';
+    if (!style.accent) accent = readableAccent(accent, panel);
     var ink = light ? '#f8f6f1' : '#121214';
     return {
       ink: ink,
       ink2: hexA(ink, light ? 0.76 : 0.7),
       ink3: hexA(ink, light ? 0.54 : 0.5),
       accent: accent,
-      panel: light ? '#0b0b0d' : '#f2efe6'
+      panel: panel
     };
   }
 
@@ -1279,8 +1309,29 @@
   /* =====================================================================
    * 主渲染
    * ==================================================================== */
+  var RENDER_MIN_SIDE = 1, RENDER_MAX_SIDE = 6000, RENDER_MAX_CANVAS_SIDE = 8192;
+  var RENDER_STYLE_NUM = {
+    titleScale: [0.4, 1.6, 1],
+    lineHeight: [0.95, 2, 1.4],
+    letterSpacing: [0, 14, 0],
+    maskStrength: [0, 1, 0.62],
+    padding: [0.5, 3, 1]
+  };
+
+  function renderNum(v, lo, hi, dflt) {
+    if (typeof v !== 'number' && typeof v !== 'string') return dflt;
+    if (typeof v === 'string' && !v.trim()) return dflt;
+    v = Number(v);
+    return isFinite(v) ? clamp(v, lo, hi) : dflt;
+  }
+
   function render(canvas, o) {
-    var w = o.w, h = o.h, scale = o.scale || 1;
+    o = o || {};
+    var w = renderNum(o.w, RENDER_MIN_SIDE, RENDER_MAX_SIDE, 1080);
+    var h = renderNum(o.h, RENDER_MIN_SIDE, RENDER_MAX_SIDE, 1440);
+    var scale = renderNum(o.scale, 0, Infinity, 1);
+    if (scale <= 0) scale = 1;
+    scale = Math.min(scale, RENDER_MAX_CANVAS_SIDE / w, RENDER_MAX_CANVAS_SIDE / h);
     canvas.width = Math.max(1, Math.round(w * scale));
     canvas.height = Math.max(1, Math.round(h * scale));
 
@@ -1291,8 +1342,12 @@
     ctx.fillStyle = '#08080a';
     ctx.fillRect(0, 0, w, h);
 
-    var style = o.style || {};
-    LH_SCALE = (Number(style.lineHeight) || 1.4) / 1.4;
+    var style = Object.assign({}, o.style || {});
+    Object.keys(RENDER_STYLE_NUM).forEach(function (k) {
+      var rule = RENDER_STYLE_NUM[k];
+      style[k] = renderNum(style[k], rule[0], rule[1], rule[2]);
+    });
+    LH_SCALE = style.lineHeight / 1.4;
 
     /* 分块样式跟着文案走，分块位移跟着版式走 */
     MODS = (style.blocks && typeof style.blocks === 'object') ? style.blocks : {};

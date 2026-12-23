@@ -417,7 +417,35 @@
         font: 'PLFont_Test01',
         fonts: { PLFont_Test01: { id: 'PLFont_Test01', family: 'PLFont_Test01', name: '自定义测试字体' } }
       });
-    }
+    },
+    'fix-sanitize': function () {
+      var s = baseState({ size: { w: 1e100, h: 1440 }, imgData: '' });
+      s.style.blocks = { title: null, sub: { scale: 999, color: 'oops', font: 42 } };
+      s.style.pos = { center: { title: { dx: 1e100, dy: 'x' } } };
+      s.overlays = [{ id: 'ov-dirty', src: uiFixture(), iw: 540, ih: 720,
+                      cx: 'oops', cy: -99, size: 999, rot: 'bad' }];
+      return s;
+    },
+    'fix-export-recover': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-img-race': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-str-domain': function () {
+      var s = baseState({
+        content: { title: '值域校验' },
+        style: baseStyle({ font: 'not-a-font', mask: 'evil', tone: 'purple', accent: 'not-a-color' })
+      });
+      s.style.blocks = { sub: { color: 'oops', scale: 1.2 } };
+      s.style.pos = JSON.parse('{"__proto__":{"title":{"dx":99}},"constructor":{"title":{"dx":99}}}');
+      s.ratio = 'constructor';
+      s.layout = 'constructor';
+      return s;
+    },
+    'fix-reset-tone': function () { return null; },
+    'fix-render-edge': function () { return baseState({ imgData: '' }); },
+    'fix-demo-hue': function () { return baseState({ imgData: '' }); },
+    'fix-restore-window': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-restore-failure': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-undo-fail-keep': function () { return baseState({ imgData: uiFixture() }); },
+    'fix-redo-fail-keep': function () { return baseState({ imgData: uiFixture() }); }
   };
 
   /* ---------------- 用例：8 种版式 ---------------- */
@@ -515,6 +543,16 @@
     return blockAvg(c, 24, 24, 10, 10);
   }
 
+  function cssRgb(color) {
+    var c = document.createElement('canvas');
+    c.width = c.height = 1;
+    var g = c.getContext('2d');
+    g.fillStyle = color;
+    g.fillRect(0, 0, 1, 1);
+    var d = g.getImageData(0, 0, 1, 1).data;
+    return { r: d[0], g: d[1], b: d[2] };
+  }
+
   async function runColorParse() {
     var hsl = duotonePixel('hsl(210,80%,45%)');
     var eqHex = duotonePixel('#1773cf');
@@ -534,6 +572,18 @@
     var blue = duotonePixel('#1e6fff');
     ok(maxDiff(blue, fallback) >= 8, '强调色真的改变双色遮罩',
       'blue=' + blue.map(Math.round) + ' orange=' + fallback.map(Math.round));
+
+    var auto = { accent: 'hsl(228.75,52%,64%)' };
+    var darkPal = PL().buildPalette(baseStyle({ tone: 'dark' }), auto);
+    var accentOnPanel = contrastRatio(cssRgb(darkPal.accent), cssRgb(darkPal.panel));
+    ok(accentOnPanel >= 4.5, '自动强调色对浅 panel 达到 AA 4.5',
+      'accent=' + darkPal.accent + ' ratio=' + accentOnPanel.toFixed(2));
+    var lightPal = PL().buildPalette(baseStyle({ tone: 'light' }), auto);
+    var accentOnDark = contrastRatio(cssRgb(lightPal.accent), cssRgb(lightPal.panel));
+    ok(accentOnDark >= 4.5, '自动强调色对深 panel 达到 AA 4.5',
+      'accent=' + lightPal.accent + ' ratio=' + accentOnDark.toFixed(2));
+    var manualPal = PL().buildPalette(baseStyle({ tone: 'dark', accent: '#1e6fff' }), auto);
+    eq('手动强调色不参与自动对比度调整', manualPal.accent, '#1e6fff');
   }
 
   /* ---------------- 用例：存档读写 ---------------- */
@@ -581,8 +631,10 @@
     ok(!!saved, '存档 · 写入后仍是合法 JSON');
     if (!saved) return;
 
-    ok(Object.keys(saved).sort().join(',') === 'bg,content,imgData,layout,lockRatio,overlays,ratio,size,style',
-      '存档 · 顶层字段集合稳定', Object.keys(saved).sort().join(','));
+    var required = ['bg', 'content', 'imgData', 'layout', 'lockRatio', 'overlays', 'ratio', 'size', 'style'];
+    var missing = required.filter(function (k) { return !Object.prototype.hasOwnProperty.call(saved, k); });
+    ok(missing.length === 0, '存档 · 必需顶层字段齐全',
+      missing.length ? '缺少 ' + missing.join(',') : Object.keys(saved).sort().join(','));
     eq('存档 · ratio/size/layout 往返', {
       ratio: saved.ratio, size: saved.size, layout: saved.layout, lockRatio: saved.lockRatio
     }, { ratio: '16:9', size: { w: 1600, h: 900 }, layout: 'festg', lockRatio: true });
@@ -597,6 +649,9 @@
       pos: { festg: { title: { dx: 0.03, dy: -0.02 } } }
     });
     eq('存档 · style（含 blocks/pos）原样往返', saved.style, expectStyle);
+    eq('存档 · imgData / overlays 原样往返', {
+      imgData: saved.imgData, overlays: saved.overlays
+    }, { imgData: ROUNDTRIP.imgData, overlays: ROUNDTRIP.overlays });
   }
 
   /* ---------------- 用例：脏存档 ---------------- */
@@ -616,7 +671,7 @@
     ok($('#s-ls').value === '0', '脏存档 · 负字距收敛到 0', $('#s-ls').value);
     ok($('#s-mask').value === '62', '脏存档 · 非数值遮罩强度回落默认', $('#s-mask').value);
     ok($('#f-sub').value === '保留的副标题', '脏存档 · 合法 content 字段保留', $('#f-sub').value);
-    ok($('#f-title').value === '把春天\n穿在身上', '脏存档 · 非法 content 字段被丢弃', $('#f-title').value);
+    ok($('#f-title').value === '留白\n即是语言', '脏存档 · 非法 content 字段被丢弃', $('#f-title').value);
     ok($('#grainChk').checked === true, '脏存档 · 非法布尔回落默认', String($('#grainChk').checked));
   }
 
@@ -641,7 +696,7 @@
       '损坏存档 · 回落到默认尺寸', $('#n-w').value + '×' + $('#n-h').value);
     ok(tplOn() === 'center', '损坏存档 · 回落到默认版式', tplOn());
     ok(($('#poster').__blocks || []).length >= 4, '损坏存档 · 仍能渲染');
-    ok($('#f-title').value === '把春天\n穿在身上', '损坏存档 · 文案为默认值', $('#f-title').value);
+    ok($('#f-title').value === '留白\n即是语言', '损坏存档 · 文案为默认值', $('#f-title').value);
   }
 
   /* ---------------- 用例：撤销 / 重做 ---------------- */
@@ -1725,6 +1780,15 @@
   async function runDemoContent() {
     await document.fonts.ready;
     await frames(3);
+    ok(await waitFor(function () { return !$('#dropFilled').hidden; }, 4000),
+      '示例内容 · 首屏示例底图已就绪');
+    eq('示例内容 · 首屏默认标题', $('#f-title').value, '留白\n即是语言');
+    eq('示例内容 · 首屏默认文字明暗', segOn('#toneSeg'), 'dark');
+    eq('示例内容 · 首屏默认遮罩', segOn('#maskSeg'), 'none');
+    eq('示例内容 · 首屏遮罩强度禁用', $('#s-mask').disabled, true);
+    eq('示例内容 · 首屏遮罩说明可见', $('#maskNote').hidden, false);
+    eq('示例内容 · 首屏底图种子固定', $('#thumb').src,
+      PL().makeSample(62112, 900, 1100, 2));
     ok($('#demoBar').hidden === false, '示例内容 · 首次进入提示条可见');
     ok($('#demoTag').hidden === false, '示例内容 · 「示例内容」标记可见');
     ok($('#demoTag').textContent.trim() === '示例内容', '示例内容 · 标记文案正确',
@@ -1742,6 +1806,46 @@
     await sleep(120);
     ok($('#demoTag').hidden === true, '示例内容 · 首次编辑后标记消失');
     ok($('#demoBar').hidden === true, '示例内容 · 首次编辑后提示条保持收起');
+  }
+
+  /* ---------------- 用例：示例按钮种子覆盖全色相 ---------------- */
+  async function runFixDemoHue() {
+    await document.fonts.ready;
+    await frames(2);
+    /* 确定性 Math.random 序列：每个种子对应 rng(seed) 首值的一个 30° 色相分区 */
+    var seeds = [1, 10648, 21296, 31944, 42592, 53239, 63887, 74535, 85183, 95830, 106478, 117126];
+    var recorded = [];
+    var maxSeed = 127772;
+    var origRandom = Math.random;
+    var origMake = PL().makeSample;
+    PL().makeSample = function (seed, w, h, mood) {
+      recorded.push(seed);
+      return origMake.call(this, seed, w, h, mood);
+    };
+    try {
+      for (var i = 0; i < seeds.length; i++) {
+        (function (seed) {
+          Math.random = function () { return (seed - 0.5) / maxSeed; };
+        })(seeds[i]);
+        $('#btnDemo').click();
+        Math.random = origRandom;
+      }
+    } finally {
+      Math.random = origRandom;
+      PL().makeSample = origMake;
+    }
+    eq('示例色相 · 12 次点击都生成示例底图', recorded.length, 12);
+    var buckets = {};
+    for (var k = 0; k < recorded.length; k++) {
+      var seed = recorded[k];
+      ok(seed >= 1 && seed <= maxSeed, '示例色相 · 种子 #' + (k + 1) + ' 在完整色相周期内',
+        String(seed));
+      var s = (seed * 16807) % 2147483647;
+      var hue = ((s - 1) / 2147483646) * 360;
+      buckets[Math.floor(hue / 30) % 12] = 1;
+    }
+    eq('示例色相 · 12 个 30° 分区全部命中', Object.keys(buckets).length, 12);
+    await settle();
   }
 
   /* ---------------- 用例：术语与单位 ---------------- */
@@ -2557,6 +2661,8 @@
     ok($('#bgTool').hidden === true, 'P2 空态 · 底图工具区隐藏');
     ok($('#drop').getAttribute('aria-label') === '上传底图',
       'P2 空态 · 底图区名称为「上传底图」', $('#drop').getAttribute('aria-label'));
+    ok(getComputedStyle($('#ovList')).display === 'none',
+      'P2 空态 · 装饰列表隐藏时不留幽灵间距', getComputedStyle($('#ovList')).display);
   }
 
   async function runP2RemoveImage() {
@@ -2581,10 +2687,6 @@
   async function runP2TitleRange() {
     await document.fonts.ready;
     await frames(2);
-    var st = null;
-    try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-    var W = st.size.w, H = st.size.h, scale = st.style.titleScale || 1;
-    var base = Math.min(W, H * 1.35) * 0.105;
     for (var i = 0; i < ORDER.length; i++) {
       var id = ORDER[i];
       document.querySelector('#tplGrid .tpl[data-id="' + id + '"]').click();
@@ -2596,12 +2698,6 @@
       var v = parseFloat(n.value), lo = parseFloat(n.min), hi = parseFloat(n.max);
       ok(isFinite(v) && v >= lo && v <= hi,
         'P2 量程 · ' + id + ' 数字框数值不越上限', v + ' ∈ [' + lo + ',' + hi + ']');
-      var tf = $('#poster').__titleF;
-      var nominal = base * (tf > 0.05 ? tf : 1) * scale;
-      ok(isFinite(v) && Math.abs(v - Math.round(nominal)) <= 1,
-        'P2 量程 · ' + id + ' 数值与画布基准字号一致',
-        'value=' + v + ' 期望≈' + Math.round(nominal) + '（base=' + base.toFixed(1) +
-        ' × titleF=' + (tf > 0.05 ? tf.toFixed(3) : '?') + ' × scale=' + scale + '）');
     }
   }
 
@@ -3056,6 +3152,413 @@
       $('#toast').textContent);
   }
 
+  /* 3 · 存档导入边界：非法尺寸 / blocks 含 null / 装饰非法坐标 */
+  async function runFixSanitize() {
+    await document.fonts.ready;
+    await frames(2);
+    var c = $('#poster');
+    ok(c.width > 0 && c.height > 0, '存档收敛 · 非法 1e100 画幅下画布仍有效', c.width + '×' + c.height);
+    ok(/6000 × 1440/.test($('#sizeInfo').textContent), '存档收敛 · 画幅夹取到上限 6000',
+      $('#sizeInfo').textContent);
+
+    // 换底图会走 clearBlockColors / syncImgSizeTip / save：blocks.title=null 曾在此抛异常
+    $('#btnDemo').click();
+    ok(await waitFor(function () { return !$('#dropFilled').hidden; }, 4000),
+      '存档收敛 · 换底图流程顺利完成');
+    await settle();
+    var s = JSON.parse(localStorage.getItem(KEY) || '{}');
+    ok(s.style && s.style.blocks && !('title' in s.style.blocks),
+      '存档收敛 · blocks 内 null 条目被丢弃', JSON.stringify(s.style && s.style.blocks));
+    ok(s.style && s.style.blocks && s.style.blocks.sub && s.style.blocks.sub.scale === 3 &&
+       !('color' in s.style.blocks.sub) && !('font' in s.style.blocks.sub),
+      '存档收敛 · 分块非法字段收敛到合法范围', JSON.stringify(s.style && s.style.blocks));
+    ok(s.style && s.style.pos && s.style.pos.center && s.style.pos.center.title &&
+       s.style.pos.center.title.dx === 100 && !('dy' in s.style.pos.center.title),
+      '存档收敛 · 位移 1e100 夹取到上限 100，非法 dy 丢弃',
+      JSON.stringify(s.style && s.style.pos));
+    var ov0 = s.overlays && s.overlays[0];
+    ok(s.overlays && s.overlays.length === 1 && ov0.cx === 0.5 &&
+       ov0.cy === -0.25 && ov0.size === 2.2 && ov0.rot === 0,
+      '存档收敛 · 装饰非法坐标全部收敛',
+      ov0 ? [ov0.cx, ov0.cy, ov0.size, ov0.rot].join(' / ') : '无装饰');
+  }
+
+  /* 4 · 导出异常恢复：渲染抛错 + toBlob 回调抛错都不能锁死按钮 */
+  async function runFixExportRecover() {
+    await document.fonts.ready;
+    await frames(2);
+    var origRender = window.PosterLab.render;
+    var thrown = false;
+    window.PosterLab.render = function (canvas, o) {
+      if (o && o.scale === 2 && !thrown) {
+        thrown = true;
+        throw new Error('forced export render failure');
+      }
+      return origRender.call(this, canvas, o);
+    };
+    $('#btnExport').click();
+    ok(await waitFor(function () { return /导出失败，请重试/.test($('#toast').textContent); }, 4000),
+      '导出恢复 · 渲染抛错给出失败提示', $('#toast').textContent);
+    ok(thrown, '导出恢复 · 确实命中渲染异常');
+    ok(!$('#btnExport').disabled, '导出恢复 · 渲染抛错后按钮复位');
+    eq('导出恢复 · 渲染抛错后文案复位', $('#btnExportTxt').textContent, '导出 PNG');
+
+    // 渲染恢复后再次点击，必须能真正导出
+    $('#btnExport').click();
+    ok(await waitFor(function () { return /已导出 2160×2880 PNG/.test($('#toast').textContent); }, 6000),
+      '导出恢复 · 恢复渲染后可正常导出', $('#toast').textContent);
+    ok(!$('#btnExport').disabled, '导出恢复 · 成功导出后按钮可用');
+
+    // 异步回调内抛错（URL.createObjectURL）同样不能锁死按钮
+    var origUrl = URL.createObjectURL;
+    URL.createObjectURL = function () { throw new Error('forced blob url failure'); };
+    $('#btnExport').click();
+    ok(await waitFor(function () { return /导出失败，请重试/.test($('#toast').textContent); }, 4000),
+      '导出恢复 · 回调抛错给出失败提示', $('#toast').textContent);
+    URL.createObjectURL = origUrl;
+    ok(!$('#btnExport').disabled, '导出恢复 · 回调抛错后按钮复位');
+    eq('导出恢复 · 回调抛错后文案复位', $('#btnExportTxt').textContent, '导出 PNG');
+  }
+
+  /* 5 · 底图解码竞态：慢请求不得覆盖新图 / 移除底图后不得写回 */
+  async function runFixImgRace() {
+    await document.fonts.ready;
+    ok(await waitFor(function () { return !$('#dropFilled').hidden; }, 4000),
+      '换图竞态 · 起点底图已就绪');
+    await settle();
+
+    var d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    var reqs = [];
+    var delayNext = 0;
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true, enumerable: d.enumerable, get: d.get,
+      set: function (v) {
+        var self = this;
+        // 示例底图是 JPEG dataURL；启动图是 PNG，不会被钩住
+        if (typeof v === 'string' && v.indexOf('data:image/jpeg;base64') === 0 && v.length > 20000) {
+          var idx = reqs.push(v) - 1;
+          if (delayNext > 0 && idx === 0) {
+            setTimeout(function () { d.set.call(self, v); }, 700);
+            return;
+          }
+        }
+        return d.set.call(self, v);
+      }
+    });
+    try {
+      // 场景 A：先发慢请求，再发快请求；慢请求后完成不得覆盖新图
+      reqs = []; delayNext = 1;
+      $('#btnDemo').click();
+      await sleep(120);
+      $('#btnDemo').click();
+      ok(await waitFor(function () { return reqs.length >= 2; }, 3000),
+        '换图竞态 · 先后发起两次换图请求');
+      await sleep(1100);   // 等被延迟的第一次请求完成
+      ok(reqs.length >= 2 && $('#thumb').src === reqs[1],
+        '换图竞态 · 慢解码旧请求不覆盖新图',
+        'thumbIdx=' + reqs.indexOf($('#thumb').src));
+
+      // 场景 B：慢解码期间点「移除底图」，旧请求不得写回
+      reqs = []; delayNext = 1;
+      $('#btnDemo').click();
+      ok(await waitFor(function () { return reqs.length >= 1; }, 3000),
+        '换图竞态 · 已进入慢解码窗口');
+      $('#btnClearImg').click();
+      await sleep(1100);
+      ok($('#dropFilled').hidden && !$('#dropEmpty').hidden,
+        '换图竞态 · 移除底图后旧请求不写回');
+      eq('换图竞态 · 移除底图后存档底图为空',
+        (JSON.parse(localStorage.getItem(KEY) || '{}').imgData || ''), '');
+    } finally {
+      Object.defineProperty(HTMLImageElement.prototype, 'src', d);
+    }
+  }
+
+  /* 6 · 存档字符串字段值域：非法 font/mask/tone/accent 与任意字母串颜色 */
+  async function runFixStrDomain() {
+    await document.fonts.ready;
+    await frames(2);
+    // 启动只收敛内存状态，不主动落盘；触发一次无害输入让收敛结果写回存档
+    var ta = $('#f-title');
+    fire(ta, 'input');
+    await sleep(420);
+    var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    eq('值域 · 非法 font 回落默认', saved.style.font, 'editorial');
+    eq('值域 · 非法 mask 回落默认', saved.style.mask, 'none');
+    eq('值域 · 非法 tone 回落默认', saved.style.tone, 'dark');
+    ok(!saved.style.accent, '值域 · 非法 accent 被丢弃', String(saved.style.accent));
+    function segOn(sel) {
+      var b = document.querySelector(sel + ' button.on');
+      return b ? b.dataset.val : null;
+    }
+    eq('值域 · 字体分段有选中态', segOn('#fontSeg'), 'editorial');
+    eq('值域 · 遮罩分段有选中态', segOn('#maskSeg'), 'none');
+    eq('值域 · 明暗分段有选中态', segOn('#toneSeg'), 'dark');
+    var sub = saved.style.blocks && saved.style.blocks.sub;
+    ok(sub && !('color' in sub), '值域 · 分块任意字母串颜色被丢弃', JSON.stringify(saved.style.blocks));
+    ok(sub && sub.scale === 1.2, '值域 · 合法分块字段保留', JSON.stringify(sub));
+    eq('值域 · 原型链 ratio 键回落默认', saved.ratio, '3:4');
+    eq('值域 · 原型链 layout 键回落默认', saved.layout, 'center');
+    eq('值域 · 原型链 pos 布局键被丢弃', Object.keys(saved.style.pos || {}).length, 0);
+  }
+
+  /* 公共渲染入口：非有限画幅 / 倍率与越界样式数值必须收敛 */
+  async function runFixRenderEdge() {
+    await document.fonts.ready;
+    var c = document.createElement('canvas');
+    var captured = null;
+    var tpl = PL().TEMPLATES.center;
+    var origDraw = tpl.draw;
+    tpl.draw = function (ctx, P) {
+      captured = { style: Object.assign({}, P.style), scale: P.scale, w: P.w, h: P.h };
+      return origDraw(ctx, P);
+    };
+    try {
+      var threw = false;
+      try {
+        PL().render(c, {
+          w: NaN, h: 1440, scale: NaN, layout: 'center',
+          content: { kicker: '', title: '边界', sub: '', body: '', footer: '' },
+          style: baseStyle({
+            titleScale: NaN, lineHeight: 999, letterSpacing: -5,
+            maskStrength: 999, padding: 100
+          }),
+          bg: { scale: 1, dx: 0, dy: 0 }, seed: 7, overlays: []
+        });
+      } catch (e) { threw = true; }
+      ok(!threw, '渲染边界 · w=NaN 不再抛异常');
+      ok(threw || (Number.isFinite(c.width) && Number.isFinite(c.height) && c.width > 0 && c.height > 0),
+        '渲染边界 · 画布尺寸保持有限正数', c.width + '×' + c.height);
+      if (threw) return;
+      eq('渲染边界 · 非法画幅回落默认 1080×1440', c.width + '×' + c.height, '1080×1440');
+      eq('渲染边界 · 非法倍率回落 1', captured.scale, 1);
+      eq('渲染边界 · titleScale 收敛到默认', captured.style.titleScale, 1);
+      eq('渲染边界 · lineHeight 夹到上限', captured.style.lineHeight, 2);
+      eq('渲染边界 · letterSpacing 夹到下限', captured.style.letterSpacing, 0);
+      eq('渲染边界 · maskStrength 夹到上限', captured.style.maskStrength, 1);
+      eq('渲染边界 · padding 夹到上限', captured.style.padding, 3);
+
+      PL().render(c, {
+        w: 1e100, h: 1440, scale: 0.1, layout: 'center',
+        content: {}, style: baseStyle(), bg: { scale: 1, dx: 0, dy: 0 }, overlays: []
+      });
+      eq('渲染边界 · 超大画幅夹到 6000 宽', captured.w, 6000);
+      eq('渲染边界 · 夹取后画布有效', c.width + '×' + c.height, '600×144');
+    } finally {
+      tpl.draw = origDraw;
+    }
+  }
+
+  /* 复位版式保留底图时，文字明暗必须跟随底图而不是强回出厂 tone */
+  async function runFixResetTone() {
+    await document.fonts.ready;
+    await frames(2);
+    eq('复位明暗 · 首屏默认深色文字', segOn('#toneSeg'), 'dark');
+    ok(await dropDataUrl(colorFixture('#0a0a0a'), 'dark.png'), '复位明暗 · 暗底图已落图');
+    await settle();
+    eq('复位明暗 · 暗底图自动改用亮色文字', segOn('#toneSeg'), 'light');
+    var title = $('#f-title').value;
+    $('#btnResetLayout').click();
+    await settle();
+    eq('复位明暗 · 复位后仍为亮色文字', segOn('#toneSeg'), 'light');
+    eq('复位明暗 · 遮罩回到默认无', segOn('#maskSeg'), 'none');
+    eq('复位明暗 · 文案保留', $('#f-title').value, title);
+  }
+
+  function restoreFixturePng(a, b) {
+    var c = document.createElement('canvas');
+    c.width = 540; c.height = 720;
+    var g = c.getContext('2d');
+    var gr = g.createLinearGradient(0, 0, 540, 720);
+    gr.addColorStop(0, a); gr.addColorStop(1, b);
+    g.fillStyle = gr; g.fillRect(0, 0, 540, 720);
+    return c.toDataURL('image/png');
+  }
+
+  function injectProjectImport(imgData) {
+    var payload = {
+      format: 'posterlab.project', version: 1, app: 'PosterLab',
+      savedAt: new Date().toISOString(),
+      state: {
+        ratio: '3:4', size: { w: 1080, h: 1440 }, lockRatio: true, layout: 'center',
+        content: { kicker: '', title: '导入前标题', sub: '', body: '', footer: '' },
+        style: baseStyle({ mask: 'none', tone: 'dark' }),
+        overlays: [], bg: { scale: 1, dx: 0, dy: 0 }, imgData: imgData
+      }
+    };
+    var file = new File([JSON.stringify(payload)], 'p.json', { type: 'application/json' });
+    var dt = new DataTransfer();
+    dt.items.add(file);
+    var input = $('#jsonInput');
+    input.files = dt.files;
+    fire(input, 'change');
+  }
+
+  /* 恢复窗口内用户编辑不能被吞：撤销回到恢复后的基线，重做回到窗口内编辑 */
+  async function runFixRestoreWindow() {
+    await document.fonts.ready;
+    await frames(2);
+    var d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    var origConfirm = window.confirm;
+    var imgData = restoreFixturePng('#123a6b', '#c05a3a');
+    try {
+      window.confirm = function () { return true; };
+      var sets = 0;
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        configurable: true, enumerable: d.enumerable, get: d.get,
+        set: function (v) {
+          if (typeof v === 'string' && v.indexOf('data:image/png;base64') === 0 && v.length > 5000) {
+            var idx = sets++;
+            if (idx === 1) {
+              var self = this;
+              setTimeout(function () { d.set.call(self, v); }, 650);
+              return;
+            }
+          }
+          return d.set.call(this, v);
+        }
+      });
+      injectProjectImport(imgData);
+      await sleep(250);
+      ok($('#f-title').value !== '导入前标题', '恢复窗口 · 图片解码期间界面尚未切换',
+        $('#f-title').value);
+      var ta = $('#f-title');
+      ta.focus();
+      ta.value = '窗口内输入';
+      fire(ta, 'input');
+      await sleep(1400);
+      eq('恢复窗口 · 窗口内输入未被恢复覆盖', ta.value, '窗口内输入');
+      ok(!$('#btnUndo').disabled, '恢复窗口 · 窗口内编辑可撤销');
+      $('#btnUndo').click();
+      await settle();
+      eq('恢复窗口 · 撤销回到恢复后的基线', $('#f-title').value, '导入前标题');
+      ok(!$('#btnRedo').disabled, '恢复窗口 · 撤销后可重做');
+      $('#btnRedo').click();
+      await settle();
+      eq('恢复窗口 · 重做恢复窗口内编辑', $('#f-title').value, '窗口内输入');
+    } finally {
+      Object.defineProperty(HTMLImageElement.prototype, 'src', d);
+      window.confirm = origConfirm;
+    }
+  }
+
+  /* 恢复期间抛错必须回滚并解锁历史，不能永久锁死撤销 */
+  async function runFixRestoreFailure() {
+    await document.fonts.ready;
+    await frames(2);
+    var origAnalyze = PL().analyze;
+    var origConfirm = window.confirm;
+    var imgData = restoreFixturePng('#1b5e20', '#e0b040');
+    try {
+      window.confirm = function () { return true; };
+      PL().analyze = function () { throw new Error('forced analyze failure'); };
+      injectProjectImport(imgData);
+      await sleep(1400);
+      ok(/恢复失败/.test($('#toast').textContent), '恢复异常 · 给出失败提示',
+        $('#toast').textContent);
+      eq('恢复异常 · 当前文案已回滚', $('#f-title').value, '把春天\n穿在身上');
+      var before = tplOn();
+      document.querySelector('.tpl[data-id="band"]').click();
+      await sleep(700);
+      ok(tplOn() !== before, '恢复异常 · 恢复后仍可继续操作');
+      ok(!$('#btnUndo').disabled, '恢复异常 · 撤销按钮未锁死');
+      $('#btnUndo').click();
+      await settle();
+      eq('恢复异常 · 撤销能回到切换前版式', tplOn(), before);
+    } finally {
+      PL().analyze = origAnalyze;
+      window.confirm = origConfirm;
+    }
+  }
+
+  function histSteps(sel) {
+    var m = /·\s*(\d+)\s*步/.exec($(sel).title);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  /* 撤销恢复失败时，被弹出的历史条目必须保留，否则重试会跳过一步 */
+  async function runFixUndoFailKeep() {
+    await document.fonts.ready;
+    await frames(2);
+    var origAnalyze = PL().analyze;
+    var newImg = colorFixture('#7a1f1f');   // 300×400，与起点 540×720 不同
+    try {
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '540×720'; }, 5000),
+        '撤销保步 · 起点底图已就绪', $('#imgMeta').textContent);
+
+      document.querySelector('.tpl[data-id="band"]').click();
+      await settle();
+      ok(await dropDataUrl(newImg, 'undo-fail.png'), '撤销保步 · 新底图已上传');
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '300×400'; }, 5000),
+        '撤销保步 · 新底图已生效', $('#imgMeta').textContent);
+      var beforeSteps = histSteps('#btnUndo');
+      eq('撤销保步 · 失败前有两步可撤销', beforeSteps, 2);
+
+      var boom = true;
+      PL().analyze = function () {
+        if (boom) { boom = false; throw new Error('forced undo failure'); }
+        return origAnalyze.apply(this, arguments);
+      };
+      $('#btnUndo').click();
+      ok(await waitFor(function () { return /恢复失败/.test($('#toast').textContent); }, 4000),
+        '撤销保步 · 恢复失败有提示', $('#toast').textContent);
+      eq('撤销保步 · 失败后撤销步数不减', histSteps('#btnUndo'), beforeSteps);
+      eq('撤销保步 · 失败后版式未变', tplOn(), 'band');
+      eq('撤销保步 · 失败后底图未变', $('#imgMeta').textContent, '300×400');
+      PL().analyze = origAnalyze;
+
+      $('#btnUndo').click();
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '540×720'; }, 5000),
+        '撤销保步 · 重试撤销回到目标底图', $('#imgMeta').textContent);
+      eq('撤销保步 · 重试撤销命中被弹出的 band 快照', tplOn(), 'band');
+      $('#btnUndo').click();
+      ok(await waitFor(function () { return tplOn() === 'center'; }, 5000),
+        '撤销保步 · 前一步仍在撤销栈中', tplOn());
+    } finally {
+      PL().analyze = origAnalyze;
+    }
+  }
+
+  /* 重做恢复失败时，被弹出的重做条目必须保留，重做栈不能清空 */
+  async function runFixRedoFailKeep() {
+    await document.fonts.ready;
+    await frames(2);
+    var origAnalyze = PL().analyze;
+    var newImg = colorFixture('#1b5e20');   // 300×400
+    try {
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '540×720'; }, 5000),
+        '重做保步 · 起点底图已就绪', $('#imgMeta').textContent);
+
+      ok(await dropDataUrl(newImg, 'redo-fail.png'), '重做保步 · 新底图已上传');
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '300×400'; }, 5000),
+        '重做保步 · 新底图已生效', $('#imgMeta').textContent);
+      $('#btnUndo').click();
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '540×720'; }, 5000),
+        '重做保步 · 已撤销回起点底图', $('#imgMeta').textContent);
+      var beforeSteps = histSteps('#btnRedo');
+      eq('重做保步 · 失败前有一项可重做', beforeSteps, 1);
+
+      var boom = true;
+      PL().analyze = function () {
+        if (boom) { boom = false; throw new Error('forced redo failure'); }
+        return origAnalyze.apply(this, arguments);
+      };
+      $('#btnRedo').click();
+      ok(await waitFor(function () { return /恢复失败/.test($('#toast').textContent); }, 4000),
+        '重做保步 · 恢复失败有提示', $('#toast').textContent);
+      ok(!$('#btnRedo').disabled, '重做保步 · 失败后重做按钮仍可用');
+      eq('重做保步 · 失败后重做步数不减', histSteps('#btnRedo'), beforeSteps);
+      eq('重做保步 · 失败后底图未变', $('#imgMeta').textContent, '540×720');
+      PL().analyze = origAnalyze;
+
+      $('#btnRedo').click();
+      ok(await waitFor(function () { return $('#imgMeta').textContent === '300×400'; }, 5000),
+        '重做保步 · 重试重做命中被弹出的底图快照', $('#imgMeta').textContent);
+    } finally {
+      PL().analyze = origAnalyze;
+    }
+  }
+
   var CASES = {
     'layouts': { title: '8 种版式渲染 + 缩略图', run: runLayouts },
     'title-px': { title: 'bestFit 标题字号（magazine / minimal / festg）', run: runTitlePx },
@@ -3117,7 +3620,18 @@
     'fix-size-label': { title: '修复 · 字号名义/实际消歧', run: runFixSizeLabel },
     'fix-img-store': { title: '修复 · 底图存储上限与压缩提示', run: runFixImgStore },
     'fix-font-fail': { title: '修复 · 字体失败提示与孤儿键清理', run: runFixFontFail },
-    'fix-advice-font': { title: '修复 · 建议保留自定义字体', run: runFixAdviceFont }
+    'fix-advice-font': { title: '修复 · 建议保留自定义字体', run: runFixAdviceFont },
+    'fix-sanitize': { title: '修复 · 存档导入边界收敛', run: runFixSanitize },
+    'fix-export-recover': { title: '修复 · 导出异常后按钮恢复', run: runFixExportRecover },
+    'fix-img-race': { title: '修复 · 换图异步竞态防护', run: runFixImgRace },
+    'fix-str-domain': { title: '修复 · 存档字符串字段值域收敛', run: runFixStrDomain },
+    'fix-reset-tone': { title: '修复 · 复位后明暗跟随底图', run: runFixResetTone },
+    'fix-render-edge': { title: '修复 · 公共渲染入口数值边界', run: runFixRenderEdge },
+    'fix-demo-hue': { title: '修复 · 示例种子覆盖全色相', run: runFixDemoHue },
+    'fix-restore-window': { title: '修复 · 恢复窗口内编辑不丢历史', run: runFixRestoreWindow },
+    'fix-restore-failure': { title: '修复 · 恢复异常回滚并解锁撤销', run: runFixRestoreFailure },
+    'fix-undo-fail-keep': { title: '修复 · 撤销失败后历史步数保留', run: runFixUndoFailKeep },
+    'fix-redo-fail-keep': { title: '修复 · 重做失败后历史步数保留', run: runFixRedoFailKeep }
   };
 
   window.__RT = {

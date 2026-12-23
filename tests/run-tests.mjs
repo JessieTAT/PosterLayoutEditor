@@ -61,6 +61,20 @@ const LIST = !!arg('list');
 const JSON_OUT = typeof arg('json') === 'string' ? arg('json') : null;
 const CHROME_ARG = typeof arg('chrome') === 'string' ? arg('chrome') : null;
 
+const REQUIRED_STATE_KEYS = [
+  'bg', 'content', 'imgData', 'layout', 'lockRatio', 'overlays', 'ratio', 'size', 'style'
+];
+
+function canonState(v) {
+  if (Array.isArray(v)) return v.map(canonState);
+  if (v && typeof v === 'object') {
+    const o = {};
+    for (const k of Object.keys(v).sort()) o[k] = canonState(v[k]);
+    return o;
+  }
+  return v;
+}
+
 /* ---------------- Chrome 定位 ---------------- */
 function chromeCandidates() {
   if (CHROME_ARG) return [CHROME_ARG];
@@ -406,6 +420,8 @@ async function main() {
         } else if (item.kind === 'json') {
           /* 1) 导出备份：页内触发下载，Node 侧校验落盘 JSON 结构 */
           rows.push(...JSON.parse(await ev('window.__RT.run("' + item.id + '","pre")')));
+          const beforeRaw = await ev('localStorage.getItem("posterlab.state.v1")');
+          const before = beforeRaw ? JSON.parse(beforeRaw) : null;
           const jsonPath = await waitFileExt('.json', 15000);
           if (!jsonPath) {
             rows.push({ name: 'JSON · 浏览器落盘生成 .json', ok: false, detail: '15s 内没有文件' });
@@ -431,10 +447,18 @@ async function main() {
               });
               const st = data.state || {};
               const keys = Object.keys(st).sort().join(',');
+              const missing = REQUIRED_STATE_KEYS.filter(
+                k => !Object.prototype.hasOwnProperty.call(st, k));
+              const mismatched = before
+                ? REQUIRED_STATE_KEYS.filter(
+                  k => JSON.stringify(canonState(st[k])) !== JSON.stringify(canonState(before[k])))
+                : REQUIRED_STATE_KEYS;
               rows.push({
-                name: 'JSON · state 字段集合完整',
-                ok: keys === 'bg,content,imgData,layout,lockRatio,overlays,ratio,size,style',
-                detail: keys
+                name: 'JSON · state 必需字段齐全且值往返一致',
+                ok: missing.length === 0 && mismatched.length === 0,
+                detail: missing.length || mismatched.length
+                  ? '缺少=' + missing.join(',') + ' 不一致=' + mismatched.join(',')
+                  : keys
               });
               rows.push({
                 name: 'JSON · 导出的是种子状态（版式/文案/底图/装饰）',
