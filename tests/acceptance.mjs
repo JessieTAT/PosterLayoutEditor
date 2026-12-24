@@ -25,7 +25,7 @@ const DL = fs.mkdtempSync(path.join(os.tmpdir(), 'posterlab-accept-dl-'));
 const VIEW = { width: 1440, height: 900 };
 const KEY = 'posterlab.state.v1';
 const UI_KEY = 'posterlab.ui.v1';
-const ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg'];
+const ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper'];
 
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -193,7 +193,7 @@ function baseState(over, styleOver) {
     style: Object.assign({
       font: 'editorial', titleScale: 1, lineHeight: 1.4, letterSpacing: 0,
       mask: 'none', maskStrength: 0.62, grain: true, tone: 'dark', accent: '',
-      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}
+      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}, customPresets: []
     }, styleOver || {}),
     imgData: '',
     overlays: [],
@@ -263,7 +263,7 @@ async function main() {
 
   const waitReady = () => poll(async () => await ev(
     `document.readyState==='complete' &&
-     document.querySelectorAll('#tplGrid .tpl').length===8 &&
+     document.querySelectorAll('#tplGrid .tpl').length===9 &&
      document.querySelector('#poster').width>0`), 20000);
 
   const reload = async () => {

@@ -10,7 +10,7 @@ Chrome is the tested browser. The product code has no runtime dependency.
 
 ## What it does
 
-PosterLab offers eight layouts: 居中聚焦, 底部色带, 左侧竖栏, 杂志上下, 大字压图, 留白边框, 节日竖排, and 节日贺卡.
+PosterLab offers nine layouts: 居中聚焦, 底部色带, 左侧竖栏, 杂志上下, 大字压图, 留白边框, 节日竖排, 节日贺卡, and 素纸竖题 (the default).
 
 You can:
 
@@ -21,6 +21,7 @@ You can:
 - Pick a canvas size, lock the aspect ratio, and zoom or pan the canvas.
 - Upload decorative images such as lettering or seals. Drag, scale, and rotate them.
 - Hide the seal or the layout decorations without deleting your content.
+- Apply a style preset (素纸 / 清冥 / 暮影 / 礼序), or save the current style as your own.
 - Choose light or dark text, set an accent color, or sample the accent from the image.
 - Ask for three layout suggestions based on the image and the copy.
 - Undo and redo changes with `Ctrl+Z` and `Ctrl+Y`.

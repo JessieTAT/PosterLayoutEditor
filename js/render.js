@@ -483,7 +483,8 @@
   var MOODS = [
     { s: 0.72, l: [0.14, 0.34, 0.08], bl: [0.26, 0.30], bs: 0.92 },
     { s: 0.40, l: [0.06, 0.17, 0.03], bl: [0.16, 0.26], bs: 0.62 },
-    { s: 0.44, l: [0.60, 0.76, 0.50], bl: [0.66, 0.28], bs: 0.52 }
+    { s: 0.44, l: [0.60, 0.76, 0.50], bl: [0.66, 0.28], bs: 0.52 },
+    { s: 0.38, l: [0.82, 0.75, 0.62], bl: [0.86, 0.14], bs: 0.22, spread: 20 }
   ];
 
   function procedural(ctx, x, y, w, h, seed, mood) {
@@ -495,10 +496,11 @@
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
 
+    var spread = md.spread || null;
     var g = ctx.createLinearGradient(x, y, x + w, y + h);
     g.addColorStop(0, hslCss(hue, md.s, md.l[0]));
-    g.addColorStop(0.5, hslCss(hue + 26, md.s, md.l[1]));
-    g.addColorStop(1, hslCss(hue + 62, md.s * 0.9, md.l[2]));
+    g.addColorStop(0.5, hslCss(hue + (spread ? spread * 0.45 : 26), md.s, md.l[1]));
+    g.addColorStop(1, hslCss(hue + (spread || 62), md.s * 0.9, md.l[2]));
     ctx.fillStyle = g;
     ctx.fillRect(x, y, w, h);
 
@@ -506,7 +508,7 @@
       var r = (0.16 + rnd() * 0.52) * Math.max(w, h);
       var bx = x + rnd() * w, by = y + rnd() * h;
       var rg = ctx.createRadialGradient(bx, by, 0, bx, by, r);
-      var hh = (hue + 24 + rnd() * 150) % 360;
+      var hh = (hue + (spread ? rnd() * spread : 24 + rnd() * 150)) % 360;
       var bl = md.bl[0] + rnd() * md.bl[1];
       rg.addColorStop(0, hslCss(hh, md.bs, bl).replace('hsl', 'hsla').replace(')', ',0.6)'));
       rg.addColorStop(1, hslCss(hh, md.bs, bl).replace('hsl', 'hsla').replace(')', ',0)'));
@@ -1301,10 +1303,221 @@
         if (bd) { y += m.gapM * 0.8; paint(ctx, bd, w / 2, y, pal.ink3); y += bd.height; }
         if (ft) { y += m.gapM * 0.8; paint(ctx, ft, w / 2, y, pal.ink3); }
       }
+    },
+
+    /* ------------- 9. 素纸竖题 -------------
+       左上竖排标题（主列 + 错落下移次列），落款与细线压底，主图右侧出血；
+       留白是主体，全画面只有一枚朱砂方印与一条细线用强调色。 */
+    paper: {
+      name: '素纸竖题',
+      draw: function (ctx, P) {
+        var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, f = P.fonts;
+        /* 素纸竖题的纸底恒定暖纸、文字恒定墨色：换深色底图时不再翻成纯黑主题，
+           否则会背离「克制而有温度」的审美，且手动赭石强调色在黑底上对比度不足。
+           自动强调色按暖纸底重新收敛到 WCAG AA 4.5:1，手动色仍原样尊重。 */
+        var PAPER = '#f2efe6', INK = '#121214';
+        var pal = {
+          panel: PAPER,
+          ink: INK,
+          ink2: hexA(INK, 0.7),
+          ink3: hexA(INK, 0.64),
+          accent: s.accent || readableAccent(
+            (P.analysis && P.analysis.accent) || '#ff5a3c', PAPER)
+        };
+        P.pal = pal;
+        // 遮罩也按暖纸逻辑（提亮而非压暗），保证照片与纸底气质一致
+        P.style = Object.assign({}, s, { tone: 'dark' });
+        var padX = m.m;
+
+        ctx.fillStyle = pal.panel;
+        ctx.fillRect(0, 0, w, h);
+
+        // ---- 标题参数：先算名义字号，避免缩排污染 BASES 的 px 换算 ----
+        var rawLines = String(c.title == null ? '' : c.title).split('\n')
+          .map(function (ln) { return ln.trim(); }).filter(Boolean);
+        var hasCJK = CJK.test(rawLines.join(''));
+        var titleLimitY = h * 0.62;
+        var sealSide = w * 0.033;
+        var ts = m.title * 1.12;
+        if (rawLines.length && !('title' in BASES)) BASES.title = ts;
+
+        // ---- 右上信息区：均衡断行（balance）杜绝末行孤字，字号退到小字档 ----
+        var rx = w - padX;
+        var infoMaxW = w * 0.60;
+        var infoY = padX * 0.95;
+        var kBlk = c.kicker ? makeBlock(ctx, {
+          role: 'kicker', text: c.kicker, size: m.kicker * 0.86, weight: f.kickerWeight,
+          family: f.kicker, ls: m.kicker * 0.22, maxW: infoMaxW, align: 'right', balance: true
+        }) : null;
+        if (kBlk) infoY += kBlk.height + m.gapS * 0.55;
+        var subBlk = c.sub ? makeBlock(ctx, {
+          role: 'sub', text: c.sub, size: m.sub * 0.66, weight: f.bodyWeight,
+          family: f.body, ls: m.sub * 0.08, maxW: infoMaxW, align: 'right', balance: true
+        }) : null;
+        var topInfoBottom = infoY + (subBlk ? subBlk.height : 0);
+
+        // ---- 主图：右侧出血到右、下两边；起点随画幅自适应，让开右上信息与英文大字 ----
+        var U = Math.min(w, h * 1.35);   // 与 metrics() 同口径的短边
+        var imgX = h >= w ? w * 0.44 : Math.max(w * 0.42, U * 0.44);
+        var imgY = h >= w
+          ? Math.min(h * 0.42, Math.max(h * 0.34, h - U * 0.88))
+          : h * 0.20;
+        var titleLimitX = imgX - padX * 0.55;
+        var enLayout = null;
+        if (!hasCJK && rawLines.length) {
+          // 纯西文大字横排：放在顶栏下方、图块上方，占满纸宽，避免被左侧窄栏压小字号
+          var hs = ts * 1.15, hb = null, hGuard = 0;
+          var hMaxW = w - padX * 2;
+          var enStartY = topInfoBottom + m.gapM * 0.55;
+          var hMaxH = titleLimitY - enStartY - w * 0.018 - sealSide;
+          function horizBlock(size) {
+            return makeBlock(ctx, {
+              role: 'title', text: rawLines.join('\n'), size: size, weight: f.titleWeight,
+              family: f.title, ls: size * 0.02, lh: 1.12, maxW: hMaxW, align: 'left'
+            });
+          }
+          while (hGuard < 40 && hs > m.title * 0.42) {
+            hb = horizBlock(hs);
+            // 行数没涨说明西文整词没被 wrapText 拆开
+            if (hb.lines.length <= rawLines.length && hb.width <= hMaxW && hb.height <= hMaxH) break;
+            hs *= 0.94;
+            hGuard++;
+          }
+          if (!hb) hb = horizBlock(hs);
+          enLayout = { b: hb, y: enStartY, bottom: enStartY + hb.height };
+          imgY = Math.max(imgY, enLayout.bottom + w * 0.03);
+        }
+        imgY = Math.max(imgY, topInfoBottom + padX * 0.35);
+        photo(ctx, P, { x: imgX, y: imgY, w: w - imgX, h: h - imgY }, { blur: s.mask === 'blur' });
+        if (s.mask !== 'none') mask(ctx, P, { x: imgX, y: imgY, w: w - imgX, h: h - imgY });
+
+        if (hasCJK) {
+          /* 竖排：先按 tokenize 分词（中文单字、西文/数字整串），再分成最多两列。
+             多行时第 1 行独立、其余并入第 2 列；单行过长时按 token 数均分两列。 */
+          var groups = [];
+          if (rawLines.length === 1) {
+            var toks = tokenize(rawLines[0]).filter(function (t) { return t !== ' '; });
+            if (toks.length <= 6) groups = [toks];
+            else {
+              /* 超长单行封顶两列：优先在标点后断列，避免在词组中间劈开语义。
+                 标点须落在均分点附近，且两列各至少 3 个 token；无标点则退回均分。 */
+              var cut = Math.ceil(toks.length / 2);
+              var punct = /^[，。：；、！？）》】」』,:;!?)]+$/;
+              var tol = Math.max(3, Math.floor(toks.length * 0.25));
+              var bestCut = -1, bestDist = Infinity;
+              for (var pi = 0; pi < toks.length - 1; pi++) {
+                if (!punct.test(toks[pi])) continue;
+                var cand = pi + 1;
+                if (cand < 3 || toks.length - cand < 3) continue;
+                var dist = Math.abs(cand - cut);
+                if (dist <= tol && dist < bestDist) { bestDist = dist; bestCut = cand; }
+              }
+              if (bestCut > 0) cut = bestCut;
+              groups = [toks.slice(0, cut), toks.slice(cut)];
+            }
+          } else {
+            // 短标题（合计 <= 5 个 token）即使手动换行也排成单竖行，不拆成错落两列
+            var allToks = [];
+            rawLines.forEach(function (ln) {
+              allToks = allToks.concat(tokenize(ln).filter(function (t) { return t !== ' '; }));
+            });
+            if (allToks.length <= 5) groups = [allToks];
+            else groups = [rawLines[0], rawLines.slice(1).join('')];
+          }
+          groups = groups.map(function (g) {
+            return typeof g === 'string'
+              ? tokenize(g).filter(function (t) { return t !== ' '; })
+              : g;
+          }).filter(function (g) { return g.length; }).slice(0, 2);
+
+          function layoutCols(sizeMain) {
+            var out = [], x = padX, maxY = 0, maxX = 0;
+            for (var i = 0; i < groups.length; i++) {
+              var size = i === 0 ? sizeMain : sizeMain * 0.78;
+              var lh = size * 1.04 * LH_SCALE;
+              var y0 = i === 0 ? padX * 0.95 : padX * 0.95 + sizeMain * 1.24;
+              // 列宽取「单字宽」与「最长西文串宽」的较大者，保证 2026 / LIGHT 不被拆开
+              setFont(ctx, size, f.titleWeight, f.title);
+              setSpacing(ctx, 0);
+              var tokenW = 0;
+              for (var t = 0; t < groups[i].length; t++) {
+                var tw = ctx.measureText(groups[i][t]).width;
+                if (tw > tokenW) tokenW = tw;
+              }
+              var colW = Math.max(size * 1.02, tokenW * 1.04);
+              var b = makeBlock(ctx, {
+                role: 'title', text: groups[i].join('\n'), size: size, weight: f.titleWeight,
+                family: f.title, ls: 0, lh: 1.04, maxW: colW, align: 'center'
+              });
+              var cx = x + colW / 2;
+              var colH = b.lines.length * lh;
+              out.push({ b: b, cx: cx, y0: y0, lh: lh, h: colH, lines: b.lines.length });
+              x = cx + colW / 2 * 1.18;
+              if (x > maxX) maxX = x;
+              if (y0 + colH > maxY) maxY = y0 + colH;
+            }
+            return { out: out, maxY: maxY, maxX: maxX };
+          }
+
+          var lay = layoutCols(ts);
+          var guard = 0;
+          while (lay.out.length && guard < 40 && ts > m.title * 0.42 &&
+                 (lay.maxY + w * 0.018 + sealSide > titleLimitY || lay.maxX > titleLimitX)) {
+            ts *= 0.94;
+            lay = layoutCols(ts);
+            guard++;
+          }
+          var last = null;
+          for (var ci = 0; ci < lay.out.length; ci++) {
+            var col = lay.out[ci];
+            paint(ctx, col.b, col.cx, col.y0, pal.ink);
+            if (BOXES.length) BOXES[BOXES.length - 1].text = col.b.lines.join('');
+            last = col;
+          }
+          if (last && !s.sealOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(last.cx - sealSide / 2,
+              last.y0 + last.lines * last.lh + w * 0.018, sealSide, sealSide);
+          }
+        } else if (enLayout) {
+          paint(ctx, enLayout.b, padX, enLayout.y, pal.ink);
+          if (!s.sealOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(padX, enLayout.bottom + w * 0.018, sealSide, sealSide);
+          }
+        }
+
+        // ---- 右上：眉标在上（极小宽字距），副标题在下，均衡断行不留孤字 ----
+        if (kBlk) paint(ctx, kBlk, rx, padX * 0.95, pal.ink3);
+        if (subBlk) paint(ctx, subBlk, rx, infoY, pal.ink);
+
+        // ---- 左下纸底：落款、细线、正文，全部压在暖纸上，不压右侧照片 ----
+        var bottomY = h - padX;
+        var bodyMaxW = Math.max(w * 0.18, imgX - padX * 1.45);
+        var lineY = bottomY;
+        if (c.footer) {
+          var ft = fitBlock(ctx, {
+            role: 'footer', text: c.footer, size: m.footer * 0.96, weight: f.kickerWeight,
+            family: f.kicker, ls: m.footer * 0.14, maxW: bodyMaxW, align: 'left'
+          }, 2);
+          lineY = bottomY - ft.height;
+          paint(ctx, ft, padX, lineY, pal.ink2);
+        }
+        var ruleTop = lineY - m.gapS * 0.85;
+        if (!s.decorOff) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(padX, ruleTop, Math.min(w * 0.095, bodyMaxW), Math.max(2, w * 0.0022));
+        }
+        var bd = c.body ? fitBlock(ctx, {
+          role: 'body', text: c.body, size: m.body * 0.96, weight: f.bodyWeight,
+          family: f.body, ls: 0, lh: 1.7, maxW: Math.min(bodyMaxW, measureLimit(m.body, 24)), align: 'left'
+        }, 3) : null;
+        if (bd) paint(ctx, bd, padX, ruleTop - bd.height, pal.ink2);
+      }
     }
   };
 
-  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg'];
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper'];
 
   /* =====================================================================
    * 主渲染
@@ -1362,6 +1575,7 @@
       style: style,
       fonts: FONT_PAIRS[style.font] || FONT_PAIRS.editorial,
       pal: buildPalette(style, o.analysis),
+      analysis: o.analysis || null,
       m: metrics(w, h, style),
       img: o.img || null,
       bg: o.bg || null,

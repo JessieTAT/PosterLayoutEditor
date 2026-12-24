@@ -98,7 +98,7 @@
 
       <label class="field">
         <span>眉标 <em class="count" id="c-kicker"></em></span>
-        <input id="f-kicker" type="text" maxlength="34" placeholder="例如：2026 春季新品发布">
+        <input id="f-kicker" type="text" maxlength="48" placeholder="例如：2026 春季新品发布">
       </label>
 
       <label class="field">
@@ -108,17 +108,17 @@
 
       <label class="field">
         <span>副标题 <em class="count" id="c-sub"></em></span>
-        <input id="f-sub" type="text" maxlength="44" placeholder="一句话说明">
+        <input id="f-sub" type="text" maxlength="80" placeholder="一句话说明">
       </label>
 
       <label class="field">
         <span>正文 <em class="count" id="c-body"></em></span>
-        <textarea id="f-body" rows="4" maxlength="200" placeholder="时间、地点、卖点、报名方式……"></textarea>
+        <textarea id="f-body" rows="4" maxlength="260" placeholder="时间、地点、卖点、报名方式……"></textarea>
       </label>
 
       <label class="field">
         <span>落款 <em class="count" id="c-footer"></em></span>
-        <input id="f-footer" type="text" maxlength="44" placeholder="品牌名、日期、编号">
+        <input id="f-footer" type="text" maxlength="80" placeholder="品牌名、日期、编号">
       </label>
     </section>
 
@@ -182,7 +182,7 @@
   <aside class="panel" id="panelRight">
 
     <section class="sec">
-      <div class="secHead"><h3>版式</h3><span class="hint">8 种预设</span></div>
+      <div class="secHead"><h3>版式</h3><span class="hint">9 种预设</span></div>
 
       <div class="rowline sizeRow">
         <span class="rowLabel">画幅尺寸</span>
@@ -196,7 +196,20 @@
       <div class="tplGrid" id="tplGrid"></div>
 
       <button class="btn wide ghost" id="btnResetLayout" type="button"
-        title="恢复默认画幅 3:4 / 1080×1440、居中聚焦版式、默认字体搭配与配色，并清除文字位移；文案、底图、装饰保留，可按 Ctrl+Z 撤销">恢复默认版式与画幅</button>
+        title="恢复默认画幅 3:4 / 1080×1440、素纸竖题版式、素纸风格与默认字体搭配，并清除文字位移；文案、底图、装饰保留，可按 Ctrl+Z 撤销">恢复默认版式与画幅</button>
+    </section>
+
+    <section class="sec">
+      <div class="secHead"><h3>风格</h3><span class="hint" id="presetHint">一套完整的审美参数</span></div>
+      <div class="seg small" id="presetSeg"></div>
+      <div class="presetSave" id="presetSave" hidden>
+        <input id="presetName" type="text" maxlength="20" placeholder="给这套风格起个名字">
+        <button class="btn mini" id="btnPresetSave" type="button">保存</button>
+        <button class="btn mini ghost" id="btnPresetCancel" type="button">取消</button>
+      </div>
+      <button class="btn wide ghost" id="btnPresetAdd" type="button" style="margin-top:8px">＋ 另存为我的风格</button>
+      <div class="presetList" id="presetList" hidden></div>
+      <p class="miniTip">风格只改字体、配色、遮罩与质感，不改文案、底图与文字位置。手动微调后会自动标为「自定义」。</p>
     </section>
 
     <section class="sec">

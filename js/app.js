@@ -8,11 +8,30 @@
   var $ = function (s) { return document.querySelector(s); };
   var KEY = 'posterlab.state.v1';
 
+  /* 风格预设：一组只管风格的 style 字段。预设与版式正交，不改文案、底图、装饰、字块位移。
+     默认「素纸」对应主张：简约而不简单，克制而有温度，理性中蕴含诗意。 */
+  var PRESET_KEYS = ['font', 'tone', 'accent', 'mask', 'maskStrength', 'grain',
+    'padding', 'titleScale', 'letterSpacing', 'lineHeight', 'decorOff', 'sealOff'];
+  var PRESETS = [
+    { id: 'suzhi', name: '素纸', font: 'editorial', tone: 'dark', accent: '#9a5b3e',
+      mask: 'none', maskStrength: 0.62, grain: true, padding: 1.18, titleScale: 0.94,
+      letterSpacing: 3, lineHeight: 1.5, decorOff: false, sealOff: false },
+    { id: 'qingming', name: '清冥', font: 'editorial', tone: 'dark', accent: '#1d3f6e',
+      mask: 'none', maskStrength: 0.62, grain: true, padding: 1.18, titleScale: 0.94,
+      letterSpacing: 3, lineHeight: 1.5, decorOff: true, sealOff: false },
+    { id: 'muying', name: '暮影', font: 'classic', tone: 'light', accent: '#c8a878',
+      mask: 'duotone', maskStrength: 0.58, grain: true, padding: 1.06, titleScale: 0.98,
+      letterSpacing: 2, lineHeight: 1.45, decorOff: true, sealOff: false },
+    { id: 'lixu', name: '礼序', font: 'classic', tone: 'dark', accent: '#b3332b',
+      mask: 'full', maskStrength: 0.72, grain: true, padding: 0.95, titleScale: 0.92,
+      letterSpacing: 3, lineHeight: 1.5, decorOff: false, sealOff: false }
+  ];
+
   var DEFAULTS = {
     ratio: '3:4',
     size: { w: 1080, h: 1440 },   // 画布像素尺寸；ratio 只是"当前尺寸的近似比例"标签
     lockRatio: true,             // 改宽/高时是否联动另一边
-    layout: 'center',
+    layout: 'paper',
     content: {
       kicker: '独立设计展 · 中国上海',
       title: '留白\n即是语言',
@@ -22,20 +41,21 @@
     },
     style: {
       font: 'editorial',
-      titleScale: 1,
-      lineHeight: 1.4,
-      letterSpacing: 0,
+      titleScale: 0.94,
+      lineHeight: 1.5,
+      letterSpacing: 3,
       mask: 'none',        // 默认浅调底图不压暗，避免深色文字被渐变吃掉
       maskStrength: 0.62,
       grain: true,
       tone: 'dark',        // 浅调示例底图配深色文字
-      accent: '',
-      padding: 1,
+      accent: '#9a5b3e',
+      padding: 1.18,
       decorOff: false,  // 隐藏版式自带的装饰线 / 框
       sealOff: false,   // 单独隐藏节日版式的印章
       fonts: {},    // 上传字体元信息：{ id: { id, family, name } }，二进制在 IndexedDB
       blocks: {},   // 分块样式：{ title: { font, scale, hidden } }，跟着文案走
-      pos: {}       // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
+      pos: {},      // 分块位移：{ 版式id: { title: { dx, dy } } }，跟着版式走
+      customPresets: []  // 用户另存的风格：[{ id, name, ...PRESET_KEYS }]
     },
     overlays: [],   // 装饰贴图：{ id, src, iw, ih, cx, cy, size, rot }
     bg: { scale: 1, dx: 0, dy: 0 }   // 底图变换：相对铺满的倍率 + 位移（以画布短边为单位）
@@ -331,6 +351,28 @@
     });
   }
 
+  function cleanPresets(v, fonts) {
+    if (!Array.isArray(v)) return [];
+    return v.slice(0, 24).filter(function (p) {
+      return p && typeof p === 'object' && !Array.isArray(p) &&
+        typeof p.id === 'string' && p.id.indexOf('user-') === 0 &&
+        typeof p.name === 'string' && p.name.trim() && p.name.length <= 20;
+    }).map(function (p) {
+      var out = { id: p.id, name: p.name.trim() };
+      PRESET_KEYS.forEach(function (k) {
+        if (STYLE_NUM[k]) {
+          var rg = STYLE_NUM[k];
+          out[k] = clampNum(p[k], rg[0], rg[1], rg[2]);
+        } else if (STYLE_STR[k]) {
+          if (typeof p[k] === 'string' && STYLE_STR[k](p[k], fonts)) out[k] = p[k];
+        } else if (k === 'grain' || k === 'decorOff' || k === 'sealOff') {
+          out[k] = !!p[k];
+        }
+      });
+      return out;
+    });
+  }
+
   /* 把一份存档对象收敛成可用状态；启动读取和导入项目共用这套校验 */
   function normalizeSaved(saved) {
     var base = JSON.parse(JSON.stringify(DEFAULTS));
@@ -380,6 +422,8 @@
         base.style.blocks = cleanBlocks(v);
       } else if (k === 'pos') {
         base.style.pos = cleanPos(v);
+      } else if (k === 'customPresets') {
+        base.style.customPresets = cleanPresets(v, base.style.fonts);
       }
     });
     if (typeof saved.imgData === 'string' && saved.imgData.indexOf('data:image') === 0) base.imgData = saved.imgData;
@@ -783,12 +827,12 @@
     S.lockRatio = d.lockRatio;
     S.layout = d.layout;
     ['font', 'titleScale', 'lineHeight', 'letterSpacing', 'mask', 'maskStrength',
-     'grain', 'tone', 'accent', 'padding'].forEach(function (k) { S.style[k] = d.style[k]; });
+     'grain', 'tone', 'accent', 'padding', 'decorOff', 'sealOff'].forEach(function (k) { S.style[k] = d.style[k]; });
     S.style.pos = {};
     if (oldW !== S.size.w || oldH !== S.size.h) zoom = 0;
     clearSel();
     syncUI(); autoTone(); refresh(); save();   // tone 跟随保留的底图，不强行回出厂明暗
-    toast('已恢复默认版式与画幅：3:4 · 1080×1440 · 居中聚焦 · 默认字体配色，可按 Ctrl+Z 撤销');
+    toast('已恢复默认版式与画幅：3:4 · 1080×1440 · 素纸竖题 · 素纸风格，可按 Ctrl+Z 撤销');
   }
 
   /* ---------------- 小工具 ---------------- */
@@ -948,6 +992,71 @@
       });
       box.appendChild(b);
     });
+  }
+
+  function allPresets() { return PRESETS.concat(S.style.customPresets || []); }
+
+  /* 当前风格与哪套预设完全一致；有一项手动改过就返回空串（界面显示「自定义」）。
+     派生而非存一个需要处处同步的字段，避免漏更新。 */
+  function activePresetId() {
+    var list = allPresets();
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i], same = true;
+      for (var j = 0; j < PRESET_KEYS.length; j++) {
+        var k = PRESET_KEYS[j];
+        if (p[k] !== S.style[k]) { same = false; break; }
+      }
+      if (same) return p.id;
+    }
+    return '';
+  }
+
+  function applyPreset(p) {
+    if (!p) return;
+    PRESET_KEYS.forEach(function (k) { S.style[k] = p[k]; });
+    syncUI(); refresh(); save();
+    toast('已应用「' + p.name + '」风格，可按 Ctrl+Z 撤销');
+  }
+
+  function buildPresets() {
+    var box = $('#presetSeg');
+    if (!box) return;
+    box.innerHTML = '';
+    PRESETS.forEach(function (p) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.val = p.id;
+      b.textContent = p.name;
+      b.addEventListener('click', function () { applyPreset(p); });
+      box.appendChild(b);
+    });
+    var custom = $('#presetList');
+    if (custom) {
+      custom.innerHTML = '';
+      (S.style.customPresets || []).forEach(function (p) {
+        var row = document.createElement('div');
+        row.className = 'presetRow';
+        row.dataset.val = p.id;
+        var nameBtn = document.createElement('button');
+        nameBtn.type = 'button';
+        nameBtn.className = 'presetName';
+        nameBtn.textContent = p.name;
+        nameBtn.addEventListener('click', function () { applyPreset(p); });
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'presetDel';
+        del.textContent = '×';
+        del.title = '删除「' + p.name + '」';
+        del.setAttribute('aria-label', '删除风格 ' + p.name);
+        del.addEventListener('click', function () {
+          S.style.customPresets = (S.style.customPresets || []).filter(function (x) { return x.id !== p.id; });
+          syncUI(); refresh(); save();
+          toast('已删除「' + p.name + '」风格，可按 Ctrl+Z 撤销');
+        });
+        row.appendChild(nameBtn); row.appendChild(del);
+        custom.appendChild(row);
+      });
+    }
   }
 
   function buildFonts() {
@@ -1298,7 +1407,7 @@
 
     var sealRow = document.createElement('div');
     var sealOff = !!S.style.sealOff;
-    var isFest = S.layout === 'festv' || S.layout === 'festg';
+    var isFest = S.layout === 'festv' || S.layout === 'festg' || S.layout === 'paper';
     var sealName = document.createElement('span');
     sealName.className = 'elemName';
     sealName.textContent = '印章';
@@ -1516,11 +1625,11 @@
 
   /* ---------------- 文案输入 ---------------- */
   var FIELD_MAP = [
-    { sel: '#f-kicker', key: 'kicker', max: 34, label: '眉标', count: '#c-kicker' },
+    { sel: '#f-kicker', key: 'kicker', max: 48, label: '眉标', count: '#c-kicker' },
     { sel: '#f-title', key: 'title', max: 64, label: '标题', count: '#c-title' },
-    { sel: '#f-sub', key: 'sub', max: 44, label: '副标题', count: '#c-sub' },
-    { sel: '#f-body', key: 'body', max: 200, label: '正文', count: '#c-body' },
-    { sel: '#f-footer', key: 'footer', max: 44, label: '落款', count: '#c-footer' }
+    { sel: '#f-sub', key: 'sub', max: 80, label: '副标题', count: '#c-sub' },
+    { sel: '#f-body', key: 'body', max: 260, label: '正文', count: '#c-body' },
+    { sel: '#f-footer', key: 'footer', max: 80, label: '落款', count: '#c-footer' }
   ];
 
   /* 撤销后把输入框的值与状态重新对齐 */
@@ -1537,8 +1646,9 @@
       var el = $(f.sel), out = $(f.count);
       if (!el || !out) return;
       var n = el.value.length;
-      out.textContent = n + ' / ' + f.max;
-      out.classList.toggle('near', n >= f.max * 0.9);
+      out.textContent = n >= f.max ? n + ' / ' + f.max + ' · 已达上限' : n + ' / ' + f.max;
+      out.classList.toggle('near', n >= f.max * 0.9 && n < f.max);
+      out.classList.toggle('full', n >= f.max);
     });
   }
 
@@ -1551,6 +1661,14 @@
         updateCounts();
         dismissDemo();
         refresh(); saveLazy();
+      });
+      // 逐字输入撞到上限时给出明确提示，不再静默吞字
+      el.addEventListener('keydown', function (e) {
+        if (el.value.length < f.max || e.ctrlKey || e.metaKey || e.altKey) return;
+        if ((el.selectionEnd || 0) > (el.selectionStart || 0)) return;
+        if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Process') {
+          toast(f.label + '最多 ' + f.max + ' 字，已截断');
+        }
       });
       // 粘贴被 maxlength 截断时给出明确提示
       el.addEventListener('paste', function (e) {
@@ -1643,7 +1761,7 @@
       // procedural 的色相由 rng 首值决定：hue ≈ (seed*16807 % M) / M * 360，
       // 种子必须铺满 1..127772 才能让色相覆盖全 360°，旧范围 100..9199 只有 0°~25°
       var seed = Math.floor(Math.random() * SAMPLE_SEED_MAX) + 1;
-      var url = PL.makeSample(seed, 900, 1100, Math.floor(Math.random() * 3));
+      var url = PL.makeSample(seed, 900, 1100, Math.floor(Math.random() * 4));
       loadImage(url, '示例底图 #' + seed);
     });
   }
@@ -1826,6 +1944,8 @@
     if (next === cur) return '';
     S.style.tone = next;
     syncUI();
+    // 素纸竖题恒为暖纸墨色，不随底图翻转，弹「已改用亮色文字」会与实际画面矛盾
+    if (S.layout === 'paper') return '';
     return next === 'dark' ? '底图偏亮，已自动改用深色文字' : '底图偏暗，已自动改用亮色文字';
   }
 
@@ -3082,6 +3202,12 @@
         b.classList.toggle('on', b.dataset.val === S.style[key]);
       });
     });
+    buildPresets();
+    var activeP = allPresets().filter(function (p) { return p.id === activePresetId(); })[0];
+    var ph = $('#presetHint');
+    if (ph) ph.textContent = activeP ? '当前：' + activeP.name : '自定义';
+    var pl = $('#presetList');
+    if (pl) pl.hidden = !(S.style.customPresets && S.style.customPresets.length);
 
     $('#s-lh').value = Math.round(S.style.lineHeight * 100);
     $('#o-lh').textContent = S.style.lineHeight.toFixed(2);
@@ -3108,6 +3234,10 @@
     syncBlocks();
     syncElemList();
 
+    var curPreset = activePresetId();
+    document.querySelectorAll('#presetSeg button, #presetList .presetRow').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.val === curPreset);
+    });
     markPressed('#ratioPills button');
     markPressed('#tplGrid .tpl');
     markPressed('#fontSeg button, #maskSeg button, #toneSeg button');
@@ -3662,6 +3792,42 @@
     $('#btnUndo').addEventListener('click', undo);
     $('#btnRedo').addEventListener('click', redo);
     $('#btnResetLayout').addEventListener('click', resetLayout);
+    function closePresetSave() {
+      $('#presetSave').hidden = true;
+      $('#btnPresetAdd').hidden = false;
+      $('#presetName').value = '';
+    }
+    $('#btnPresetAdd').addEventListener('click', function () {
+      $('#presetSave').hidden = false;
+      $('#btnPresetAdd').hidden = true;
+      $('#presetName').value = '';
+      $('#presetName').focus();
+    });
+    $('#btnPresetCancel').addEventListener('click', closePresetSave);
+    function savePreset() {
+      var name = ($('#presetName').value || '').trim();
+      if (!name) { toast('请给风格起个名字'); $('#presetName').focus(); return; }
+      var list = S.style.customPresets || (S.style.customPresets = []);
+      if (list.length >= 24) { toast('最多保存 24 套自定义风格'); return; }
+      if (list.some(function (p) { return p.name === name; })) { toast('已有同名风格，换个名字'); return; }
+      var same = allPresets().filter(function (p) {
+        return PRESET_KEYS.every(function (k) { return p[k] === S.style[k]; });
+      })[0];
+      if (same) { toast('当前风格与「' + same.name + '」相同，先微调再另存'); return; }
+      var p = {
+        id: 'user-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36),
+        name: name
+      };
+      PRESET_KEYS.forEach(function (k) { p[k] = S.style[k]; });
+      list.push(p);
+      closePresetSave();
+      syncUI(); refresh(); save();
+      toast('已保存「' + name + '」风格，可按 Ctrl+Z 撤销');
+    }
+    $('#btnPresetSave').addEventListener('click', savePreset);
+    $('#presetName').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); savePreset(); }
+    });
     // 关页面/切后台时把没落盘的改动补上
     window.addEventListener('pagehide', flushSave);
     document.addEventListener('visibilitychange', function () {
@@ -3726,8 +3892,8 @@
     if (S.imgData) {
       loadImage(S.imgData, '上次使用的底图', true, true);
     } else if (!S._restored && !loadCorrupt && !loadReadError) {
-      var url = PL.makeSample(62112, 900, 1100, 2);
-      loadImage(url, '示例底图 #62112', false, true);
+      var url = PL.makeSample(12777, 900, 1100, 3);
+      loadImage(url, '示例底图 #12777', false, true);
     }
 
     var t = 0;

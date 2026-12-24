@@ -9,7 +9,7 @@
   'use strict';
 
   var KEY = 'posterlab.state.v1';
-  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg'];
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper'];
   var DESIGN = { w: 1080, h: 1440 };
 
   /* ---------------- 基础工具 ---------------- */
@@ -222,7 +222,8 @@
     return Object.assign({
       font: 'editorial', titleScale: 1, lineHeight: 1.4, letterSpacing: 0,
       mask: 'bottom', maskStrength: 0.62, grain: false, tone: 'light', accent: '',
-      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}, fonts: {}
+      padding: 1, decorOff: false, sealOff: false, blocks: {}, pos: {}, fonts: {},
+      customPresets: []
     }, over || {});
   }
 
@@ -255,7 +256,13 @@
       mask: 'duotone', maskStrength: 0.4, grain: false, tone: 'dark', accent: '#1e6fff',
       padding: 1.3, decorOff: true, sealOff: true,
       blocks: { title: { font: 'serif', scale: 1.2, color: '#ffcc00' } },
-      pos: { festg: { title: { dx: 0.03, dy: -0.02 } } }
+      pos: { festg: { title: { dx: 0.03, dy: -0.02 } } },
+      customPresets: [{
+        id: 'user-roundtrip', name: '往返风格', font: 'classic', tone: 'dark',
+        accent: '#9a5b3e', mask: 'none', maskStrength: 0.62, grain: true,
+        padding: 1.18, titleScale: 0.94, letterSpacing: 3, lineHeight: 1.5,
+        decorOff: false, sealOff: false
+      }]
     });
     return s;
   })();
@@ -291,6 +298,8 @@
     'state-dirty': function () { return DIRTY; },
     'state-legacy': function () { return { ratio: '9:16' }; },
     'state-corrupt': function () { return '{这不是合法 JSON'; },
+    'style-preset': function () { return null; },
+    'paper-layout': function () { return null; },
     'undo-redo': function () { return baseState({ imgData: uiFixture() }); },
     'undo-boot-noimg': function () { return baseState({ imgData: '' }); },
     'race-layout': function () { return baseState({ imgData: uiFixture() }); },
@@ -478,7 +487,7 @@
     }
 
     var thumbs = $$('#tplGrid .tpl canvas');
-    ok(thumbs.length === 8, '8 个版式缩略图 canvas', thumbs.length);
+    ok(thumbs.length === 9, '9 个版式缩略图 canvas', thumbs.length);
     var blank = thumbs.filter(function (c) {
       if (!c.width || !c.height) return true;
       var m = meanRgb(c);
@@ -646,9 +655,10 @@
       mask: 'duotone', maskStrength: 0.4, tone: 'dark', accent: '#1e6fff',
       padding: 1.3, decorOff: true, sealOff: true,
       blocks: { title: { font: 'serif', scale: 1.2, color: '#ffcc00' } },
-      pos: { festg: { title: { dx: 0.03, dy: -0.02 } } }
+      pos: { festg: { title: { dx: 0.03, dy: -0.02 } } },
+      customPresets: ROUNDTRIP.style.customPresets
     });
-    eq('存档 · style（含 blocks/pos）原样往返', saved.style, expectStyle);
+    eq('存档 · style（含 blocks/pos/customPresets）原样往返', saved.style, expectStyle);
     eq('存档 · imgData / overlays 原样往返', {
       imgData: saved.imgData, overlays: saved.overlays
     }, { imgData: ROUNDTRIP.imgData, overlays: ROUNDTRIP.overlays });
@@ -663,10 +673,10 @@
     ok(bs.length >= 4, '脏存档 · 仍能渲染', bs.length + ' 块');
     ok(isFinite(parseFloat($('#n-title').value)) && $('#n-title').value !== '',
       '脏存档 · 标题字号框不是空白/NaN', String($('#n-title').value));
-    ok(Math.abs(cv.__titleF - 1) < 1e-9, '脏存档 · 标题倍率回落到 1', String(cv.__titleF));
+    ok(Math.abs(cv.__titleF - 1.12) < 1e-9, '脏存档 · 标题倍率回落到默认版式系数', String(cv.__titleF));
     ok(parseFloat($('#n-w').value) === 1080 && parseFloat($('#n-h').value) === 1440,
       '脏存档 · 非法尺寸回落到默认', $('#n-w').value + '×' + $('#n-h').value);
-    ok(tplOn() === 'center', '脏存档 · 非法版式回落到 center', tplOn());
+    ok(tplOn() === 'paper', '脏存档 · 非法版式回落到素纸竖题', tplOn());
     ok($('#s-lh').value === '200', '脏存档 · 行高 999 收敛到上限 2.0', $('#s-lh').value);
     ok($('#s-ls').value === '0', '脏存档 · 负字距收敛到 0', $('#s-ls').value);
     ok($('#s-mask').value === '62', '脏存档 · 非数值遮罩强度回落默认', $('#s-mask').value);
@@ -683,7 +693,7 @@
       '旧存档 · 只存比例时按 RATIOS 推导尺寸', $('#n-w').value + '×' + $('#n-h').value);
     var r = $('#ratioPills button.on');
     ok(r && r.dataset.ratio === '9:16', '旧存档 · 比例标签命中 9:16', r ? r.dataset.ratio : 'none');
-    ok(tplOn() === 'center', '旧存档 · 版式回落默认', tplOn());
+    ok(tplOn() === 'paper', '旧存档 · 版式回落默认', tplOn());
     ok(isFinite(parseFloat($('#n-title').value)) && parseFloat($('#n-title').value) > 0,
       '旧存档 · 字号正常', $('#n-title').value);
     ok(($('#poster').__blocks || []).length >= 4, '旧存档 · 正常渲染');
@@ -694,7 +704,7 @@
     await frames(3);
     ok(parseFloat($('#n-w').value) === 1080 && parseFloat($('#n-h').value) === 1440,
       '损坏存档 · 回落到默认尺寸', $('#n-w').value + '×' + $('#n-h').value);
-    ok(tplOn() === 'center', '损坏存档 · 回落到默认版式', tplOn());
+    ok(tplOn() === 'paper', '损坏存档 · 回落到默认版式', tplOn());
     ok(($('#poster').__blocks || []).length >= 4, '损坏存档 · 仍能渲染');
     ok($('#f-title').value === '留白\n即是语言', '损坏存档 · 文案为默认值', $('#f-title').value);
   }
@@ -1401,7 +1411,7 @@
       String($('#thumb').getAttribute('src')));
     var raw = localStorage.getItem(KEY);
     ok(raw === '{坏掉的存档 #12', '损坏存档 · 坏存档仍保留在 localStorage', String(raw));
-    ok(tplOn() === 'center', '损坏存档 · 界面回落到默认版式', tplOn());
+    ok(tplOn() === 'paper', '损坏存档 · 界面回落到默认版式', tplOn());
 
     var btns = $$('#warnActions button');
     btns[1].click();
@@ -1653,7 +1663,7 @@
 
     $('#btnResetLayout').click();
     await settle();
-    ok(tplOn() === 'center', '复位 · 版式回到居中聚焦', tplOn());
+    ok(tplOn() === 'paper', '复位 · 版式回到素纸竖题', tplOn());
     ok(parseFloat($('#n-w').value) === 1080 && parseFloat($('#n-h').value) === 1440,
       '复位 · 画幅回到 1080×1440', $('#n-w').value + '×' + $('#n-h').value);
     var rp = $('#ratioPills button.on');
@@ -1774,6 +1784,29 @@
       return /标题最多 64 字，已截断/.test($('#toast').textContent);
     }, 2500);
     ok(hit, '计数 · 粘贴 80 字出现截断提示', $('#toast').textContent);
+
+    // 真实业务长文案：副标题 / 落款上限放宽，满额时明确提示而非静默吞字
+    var sub = $('#f-sub'), subOut = $('#c-sub'), ft = $('#f-footer');
+    eq('计数 · 副标题上限放宽到 80', sub.maxLength, 80);
+    eq('计数 · 落款上限放宽到 80', ft.maxLength, 80);
+    var longSub = '十座城市、六十位艺术家、一百二十件作品，在街巷与广场之间展开，邀请每一位路过的观者停下脚步重新观看。';
+    sub.focus();
+    sub.value = longSub;
+    fire(sub, 'input');
+    await sleep(80);
+    eq('计数 · 50 字业务副标题完整保留', sub.value.length, 50);
+    ok(subOut.textContent === '50 / 80' && !subOut.classList.contains('full'),
+      '计数 · 业务副标题未触上限时不标 full', subOut.textContent);
+
+    sub.value = '字'.repeat(80);
+    fire(sub, 'input');
+    await sleep(80);
+    ok(subOut.classList.contains('full') && /已达上限/.test(subOut.textContent),
+      '计数 · 满额时计数器显示已达上限', subOut.textContent);
+    sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+    await sleep(60);
+    ok(/副标题最多 80 字，已截断/.test($('#toast').textContent),
+      '计数 · 满额继续输入出现截断提示', $('#toast').textContent);
   }
 
   /* ---------------- 用例：示例内容 ---------------- */
@@ -1788,7 +1821,7 @@
     eq('示例内容 · 首屏遮罩强度禁用', $('#s-mask').disabled, true);
     eq('示例内容 · 首屏遮罩说明可见', $('#maskNote').hidden, false);
     eq('示例内容 · 首屏底图种子固定', $('#thumb').src,
-      PL().makeSample(62112, 900, 1100, 2));
+      PL().makeSample(12777, 900, 1100, 3));
     ok($('#demoBar').hidden === false, '示例内容 · 首次进入提示条可见');
     ok($('#demoTag').hidden === false, '示例内容 · 「示例内容」标记可见');
     ok($('#demoTag').textContent.trim() === '示例内容', '示例内容 · 标记文案正确',
@@ -2620,7 +2653,7 @@
     var cols = getComputedStyle($('#tplGrid')).gridTemplateColumns.split(' ').filter(Boolean);
     ok(cols.length === 2, 'P2 网格 · 桌面宽度下为 2 列', cols.join(' '));
     var cards = $$('#tplGrid .tpl');
-    ok(cards.length === 8, 'P2 网格 · 8 张版式卡', String(cards.length));
+    ok(cards.length === 9, 'P2 网格 · 9 张版式卡', String(cards.length));
     var rows = {};
     cards.forEach(function (c) {
       var top = Math.round(c.getBoundingClientRect().top);
@@ -2629,9 +2662,9 @@
     });
     var tops = Object.keys(rows).sort(function (a, b) { return a - b; });
     var counts = tops.map(function (k) { return rows[k].length; });
-    ok(tops.length === 4, 'P2 网格 · 8 卡排成 4 行', String(tops.length));
-    ok(counts.every(function (n) { return n === 2; }), 'P2 网格 · 每行 2 卡，没有空行',
-      counts.join(','));
+    ok(tops.length === 5, 'P2 网格 · 9 卡排成 5 行', String(tops.length));
+    ok(counts.slice(0, 4).every(function (n) { return n === 2; }) && counts[4] === 1,
+      'P2 网格 · 前 4 行每行 2 卡，末行 1 卡', counts.join(','));
 
     var sizeSec = $('#s-title').closest('.sec');
     var sizeHead = sizeSec.querySelector('.secHead').textContent;
@@ -3286,7 +3319,7 @@
     eq('值域 · 非法 font 回落默认', saved.style.font, 'editorial');
     eq('值域 · 非法 mask 回落默认', saved.style.mask, 'none');
     eq('值域 · 非法 tone 回落默认', saved.style.tone, 'dark');
-    ok(!saved.style.accent, '值域 · 非法 accent 被丢弃', String(saved.style.accent));
+    eq('值域 · 非法 accent 回落默认', saved.style.accent, '#9a5b3e');
     function segOn(sel) {
       var b = document.querySelector(sel + ' button.on');
       return b ? b.dataset.val : null;
@@ -3298,7 +3331,7 @@
     ok(sub && !('color' in sub), '值域 · 分块任意字母串颜色被丢弃', JSON.stringify(saved.style.blocks));
     ok(sub && sub.scale === 1.2, '值域 · 合法分块字段保留', JSON.stringify(sub));
     eq('值域 · 原型链 ratio 键回落默认', saved.ratio, '3:4');
-    eq('值域 · 原型链 layout 键回落默认', saved.layout, 'center');
+    eq('值域 · 原型链 layout 键回落默认', saved.layout, 'paper');
     eq('值域 · 原型链 pos 布局键被丢弃', Object.keys(saved.style.pos || {}).length, 0);
   }
 
@@ -3363,6 +3396,174 @@
     eq('复位明暗 · 复位后仍为亮色文字', segOn('#toneSeg'), 'light');
     eq('复位明暗 · 遮罩回到默认无', segOn('#maskSeg'), 'none');
     eq('复位明暗 · 文案保留', $('#f-title').value, title);
+  }
+
+  async function runStylePreset() {
+    await document.fonts.ready;
+    await frames(3);
+    eq('风格 · 默认版式为素纸竖题', tplOn(), 'paper');
+    eq('风格 · 默认高亮素纸', ($('#presetSeg button.on') || {}).dataset && $('#presetSeg button.on').dataset.val, 'suzhi');
+    eq('风格 · 默认提示为当前素纸', $('#presetHint').textContent.trim(), '当前：素纸');
+    eq('风格 · 默认强调色为赭石', $('#accentColor').value, '#9a5b3e');
+
+    $('#presetSeg button[data-val="qingming"]').click();
+    await settle();
+    eq('风格 · 切换清冥后高亮', ($('#presetSeg button.on') || {}).dataset.val, 'qingming');
+    eq('风格 · 清冥强调色为墨蓝', $('#accentColor').value, '#1d3f6e');
+    eq('风格 · 清冥关闭版式装饰', JSON.parse(localStorage.getItem(KEY)).style.decorOff, true);
+    eq('风格 · 套用不改文案', $('#f-title').value, '留白\n即是语言');
+    eq('风格 · 套用不改版式', tplOn(), 'paper');
+
+    $('#toneSeg button[data-val="light"]').click();
+    await settle();
+    eq('风格 · 手动微调后标为自定义', $('#presetHint').textContent.trim(), '自定义');
+    ok(!$('#presetSeg button.on'), '风格 · 手动微调后无预设高亮');
+
+    $('#btnPresetAdd').click();
+    $('#presetName').value = '我的暖纸';
+    $('#btnPresetSave').click();
+    await settle();
+    var st = JSON.parse(localStorage.getItem(KEY));
+    eq('风格 · 另存后自定义风格数量', st.style.customPresets.length, 1);
+    eq('风格 · 另存后提示为当前自定义名', $('#presetHint').textContent.trim(), '当前：我的暖纸');
+    ok(!$('#presetList').hidden && $$('#presetList .presetRow').length === 1, '风格 · 我的风格列表可见');
+
+    $('#toneSeg button[data-val="dark"]').click();
+    await settle();
+    eq('风格 · 调回与内置一致时识别为素纸以外的内置预设', $('#presetHint').textContent.trim(), '当前：清冥');
+
+    $('#presetList .presetName').click();
+    await settle();
+    eq('风格 · 套用自定义风格还原明暗', segOn('#toneSeg'), 'light');
+    eq('风格 · 套用自定义风格提示', $('#presetHint').textContent.trim(), '当前：我的暖纸');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    eq('风格 · 套用预设可撤销', segOn('#toneSeg'), 'dark');
+
+    $('#presetList .presetDel').click();
+    await settle();
+    eq('风格 · 删除后自定义风格清空', JSON.parse(localStorage.getItem(KEY)).style.customPresets.length, 0);
+    ok($('#presetList').hidden, '风格 · 删除后列表隐藏');
+  }
+
+  /* ---------------- 用例：素纸竖题（第 9 套版式） ---------------- */
+  async function runPaperLayout() {
+    await document.fonts.ready;
+    await settle();
+    var cv = $('#poster');
+    function titleBlocks(c) {
+      return (c.__blocks || []).filter(function (b) { return b.role === 'title'; });
+    }
+    var tb = titleBlocks(cv);
+    ok(tb.length >= 2, '素纸竖题 · 默认标题分列竖排', tb.length + ' 列');
+    ok(tb.every(function (b) { return b.h > b.w * 1.5; }), '素纸竖题 · 标题列高于宽（真竖排）',
+      tb.map(function (b) { return b.w.toFixed(0) + '×' + b.h.toFixed(0); }).join(' | '));
+    ok(tb.every(function (b) { return b.x >= 60 && b.x + b.w <= DESIGN.w * 0.46; }),
+      '素纸竖题 · 竖题列落在左侧留白区',
+      tb.map(function (b) { return (b.x + b.w).toFixed(0); }).join(','));
+
+    // 短标题：即使含手动换行也合并为单个竖行
+    var ta0 = $('#f-title');
+    ta0.value = '纸的\n温度';
+    fire(ta0, 'input');
+    await sleep(200);
+    await settle();
+    var tbShort = titleBlocks($('#poster'));
+    ok(tbShort.length === 1 && tbShort[0].h > tbShort[0].w * 1.5,
+      '素纸竖题 · 短标题合并为单竖行',
+      tbShort.map(function (b) { return b.w.toFixed(0) + '×' + b.h.toFixed(0); }).join(' | '));
+    ta0.value = '留白\n即是语言';
+    fire(ta0, 'input');
+    await sleep(200);
+    await settle();
+
+    // 超长标题：自动续列并整体缩排，不越出画布
+    var ta = $('#f-title');
+    ta.focus();
+    ta.value = '2026 城市声音档案展暨开幕论坛';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var c2 = $('#poster');
+    var tb2 = titleBlocks(c2);
+    var out2 = tb2.filter(function (b) {
+      return b.x < 0 || b.y < 0 || b.x + b.w > DESIGN.w || b.y + b.h > DESIGN.h;
+    });
+    ok(tb2.length === 2, '素纸竖题 · 超长标题最多两列（不无限续列）', tb2.length + ' 列');
+    ok(out2.length === 0, '素纸竖题 · 超长标题不越出画布', out2.length + ' 块越界');
+    ok(tb2[0].size < tb[0].size, '素纸竖题 · 超长标题自动缩排',
+      tb[0].size.toFixed(1) + '→' + tb2[0].size.toFixed(1));
+
+    // 极限长标题：优先在标点后断列，不把「公共」「十周年」等词劈开
+    ta.value = '让日常重新被看见：城市公共艺术季十周年纪念特展';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var tbPunct = titleBlocks($('#poster'));
+    ok(tbPunct.length === 2 && tbPunct[0].text && tbPunct[0].text.slice(-1) === '：' &&
+       tbPunct[1].text && tbPunct[1].text.indexOf('城市公共艺术季') === 0,
+      '素纸竖题 · 超长标题在标点处断列，不劈开词组',
+      tbPunct.map(function (b) { return b.text || ''; }).join(' / '));
+
+    // 纯西文标题：整词横排，不逐字母竖排拆碎
+    ta.value = 'LIGHT\nMATERIAL\nSILENCE';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var en = titleBlocks($('#poster'));
+    ok(en.length === 1 && en[0].lines === 3 && en[0].w > en[0].h,
+      '素纸竖题 · 纯西文标题横排整词不拆',
+      en.map(function (b) { return b.lines + ' 行 ' + b.w.toFixed(0) + '×' + b.h.toFixed(0); }).join(' | '));
+    var enSub = ($('#poster').__blocks || []).filter(function (b) { return b.role === 'sub'; })[0];
+    ok(en[0].size && enSub && en[0].size > enSub.size * 3,
+      '素纸竖题 · 纯西文标题与副标题拉开字阶',
+      en[0].size && enSub ? en[0].size.toFixed(1) + ' vs ' + enSub.size.toFixed(1) : 'missing');
+
+    // 还原标题，检查右上层级与印章/饰线开关
+    ta.value = '留白\n即是语言';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var all = $('#poster').__blocks || [];
+    var kb = all.filter(function (b) { return b.role === 'kicker'; })[0];
+    var sb = all.filter(function (b) { return b.role === 'sub'; })[0];
+    ok(kb && sb && kb.y < sb.y && sb.size > kb.size,
+      '素纸竖题 · 右上眉标在上且副标题字号更大',
+      kb && sb ? (kb.y.toFixed(0) + '<' + sb.y.toFixed(0) + ', ' + kb.size.toFixed(1) + '<' + sb.size.toFixed(1)) : 'missing');
+    // 长中文副标题：均衡断行，不出现孤字落单
+    var fSub = document.getElementById('f-sub');
+    fSub.value = '舒伯特与德彪西：弦乐四重奏之夜';
+    fire(fSub, 'input');
+    await sleep(200);
+    await settle();
+    var sbLong = ($('#poster').__blocks || []).filter(function (b) { return b.role === 'sub'; })[0];
+    ok(sbLong && sbLong.lines === 1, '素纸竖题 · 长副标题不落孤字', sbLong && sbLong.lines + ' 行');
+    fSub.value = '2026 当代器物与空间展';
+    fire(fSub, 'input');
+    await sleep(200);
+    await settle();
+    function accentCount() {
+      var c = $('#poster');
+      var d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      var n = 0;
+      for (var i = 0; i < d.length; i += 16) {
+        if (d[i] > 120 && d[i] - d[i + 1] > 38 && d[i + 1] - d[i + 2] > 6) n++;
+      }
+      return n;
+    }
+    var rows = $$('#elemList .elemRow');
+    ok(rows[0] && rows[0].className.indexOf('disabled') < 0, '素纸竖题 · 印章开关可用',
+      rows[0] ? rows[0].className : 'none');
+    var a1 = accentCount();
+    rows[0].querySelector('.elemBtn').click();
+    await settle();
+    var a2 = accentCount();
+    ok(a1 > 40 && a2 < a1, '素纸竖题 · 隐藏印章后强调色像素减少', a1 + '→' + a2);
+    $$('#elemList .elemRow')[1].querySelector('.elemBtn').click();
+    await settle();
+    var a3 = accentCount();
+    ok(a3 < a2, '素纸竖题 · 隐藏版式饰线后强调色像素再减少', a2 + '→' + a3);
   }
 
   function restoreFixturePng(a, b) {
@@ -3631,7 +3832,9 @@
     'fix-restore-window': { title: '修复 · 恢复窗口内编辑不丢历史', run: runFixRestoreWindow },
     'fix-restore-failure': { title: '修复 · 恢复异常回滚并解锁撤销', run: runFixRestoreFailure },
     'fix-undo-fail-keep': { title: '修复 · 撤销失败后历史步数保留', run: runFixUndoFailKeep },
-    'fix-redo-fail-keep': { title: '修复 · 重做失败后历史步数保留', run: runFixRedoFailKeep }
+    'fix-redo-fail-keep': { title: '修复 · 重做失败后历史步数保留', run: runFixRedoFailKeep },
+    'style-preset': { title: '风格 · 预设套用与我的风格', run: runStylePreset },
+    'paper-layout': { title: '素纸竖题 · 竖排分列、长标题缩排与印章饰线', run: runPaperLayout }
   };
 
   window.__RT = {
@@ -3642,7 +3845,7 @@
     ready: function () {
       try {
         return !!(window.PosterLab && document.readyState === 'complete' &&
-          $('#poster') && $('#poster').__blocks && $$('#tplGrid .tpl').length === 8);
+          $('#poster') && $('#poster').__blocks && $$('#tplGrid .tpl').length === 9);
       } catch (e) { return false; }
     },
 
