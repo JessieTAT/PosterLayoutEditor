@@ -10,7 +10,7 @@ Chrome is the tested browser. The product code has no runtime dependency.
 
 ## What it does
 
-PosterLab offers nine layouts: 居中聚焦, 底部色带, 左侧竖栏, 杂志上下, 大字压图, 留白边框, 节日竖排, 节日贺卡, and 素纸竖题 (the default).
+PosterLab offers ten layouts: 居中聚焦, 底部色带, 左侧竖栏, 杂志上下, 大字压图, 留白边框, 节日竖排, 节日贺卡, 素纸竖题 (the default), and 暖色叠字 (warm full-bleed field with a circular photo window and oversized two-tone title).
 
 You can:
 
@@ -72,6 +72,8 @@ Run both before committing. See `acceptance/REPORT.md` for the latest acceptance
 
 ## Known boundaries
 
-Fonts come from the operating system, or you can upload your own ttf, otf, or woff file. Uploaded font binaries live in IndexedDB, not in the JSON backup, so another machine needs the font uploaded again. Full Chinese font files are large; use a small font file. Uploaded fonts usually carry one weight, so bold is synthesized by the browser.
+Source Han Serif CN and Source Han Sans CN (SIL OFL 1.1, licenses in `fonts/OFL.txt` and `fonts/OFL-Sans.txt`) are embedded as subsets in `fonts/`: Serif Regular 400 / SemiBold 600 and Sans Regular 400 / Bold 700 / Heavy 900, covering all 6,763 GB2312 Hanzi plus punctuation and Latin, about 8.1 MB total. Both families are first in their stacks, so "宋黑搭配", "全宋衬线", "现代黑体" and "超粗标题" render consistently on Windows, macOS, and `file://` without installing fonts. Rare characters outside the subsets fall back to the system fonts. Sans SemiBold requests are mapped to Bold (`font-weight: 600 800`) so the 800-weight modern title does not jump to Heavy.
+
+The remaining families (mono, kai) still come from the operating system, or you can upload your own ttf, otf, or woff file. Uploaded font binaries live in IndexedDB, not in the JSON backup, so another machine needs the font uploaded again. Full Chinese font files are large; use a small font file. Uploaded fonts usually carry one weight, so bold is synthesized by the browser.
 
 The editor targets desktop Chrome at widths above 430 px. Narrow screens, touch input, Firefox, and Safari are not verified. Real operating-system drag sessions and the system file picker are not covered by the tests.

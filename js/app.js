@@ -1407,7 +1407,7 @@
 
     var sealRow = document.createElement('div');
     var sealOff = !!S.style.sealOff;
-    var isFest = S.layout === 'festv' || S.layout === 'festg' || S.layout === 'paper';
+    var isFest = S.layout === 'festv' || S.layout === 'festg' || S.layout === 'paper' || S.layout === 'warmtype';
     var sealName = document.createElement('span');
     sealName.className = 'elemName';
     sealName.textContent = '印章';
@@ -3869,6 +3869,19 @@
     updateOverlay();
     drawThumbs();
     loadFontBins();   // 自定义字体异步就绪后重绘，预览与导出共用同一批已注册字体
+
+    // 内嵌思源宋体/黑体异步就绪后重绘：Canvas 不会因 @font-face 加载完成自动刷新
+    if (document.fonts && document.fonts.load) {
+      Promise.all([
+        document.fonts.load('400 40px "PL Source Han Serif"'),
+        document.fonts.load('600 40px "PL Source Han Serif"'),
+        document.fonts.load('400 40px "PL Source Han Sans"'),
+        document.fonts.load('700 40px "PL Source Han Sans"'),
+        document.fonts.load('900 40px "PL Source Han Sans"')
+      ]).then(function () {
+        drawMain(); updateOverlay(); drawThumbs();
+      }).catch(function () {});
+    }
 
     // 先登记历史基线：底图解码是异步的，若等 boot 分支的 histRebase 才登记，
     // 解码期间用户的操作会因 hist.committed 为空而被当成初始状态，无法撤销。

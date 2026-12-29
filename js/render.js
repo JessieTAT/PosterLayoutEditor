@@ -6,9 +6,9 @@
   'use strict';
 
   /* ---------------- 字体 ---------------- */
-  var SANS  = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif';
-  var SERIF = '"Songti SC","Source Han Serif SC","Noto Serif SC","STSong",SimSun,"Times New Roman",serif';
-  var HEAVY = '"PingFang SC","Microsoft YaHei","Noto Sans SC",Impact,"Arial Black",sans-serif';
+  var SANS  = '"PL Source Han Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif';
+  var SERIF = '"PL Source Han Serif","Songti SC","Source Han Serif SC","Noto Serif SC","STSong",SimSun,"Times New Roman",serif';
+  var HEAVY = '"PL Source Han Sans","PingFang SC","Microsoft YaHei","Noto Sans SC",Impact,"Arial Black",sans-serif';
   var MONO  = '"SF Mono",Menlo,Consolas,"Courier New",monospace';
 
   var FONT_PAIRS = {
@@ -1514,10 +1514,158 @@
         }, 3) : null;
         if (bd) paint(ctx, bd, padX, ruleTop - bd.height, pal.ink2);
       }
-    }
-  };
+    },
 
-  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper'];
+  /* 暖色叠字（R2）：满版暖调 + 圆形图窗 + 巨字错位压图。
+     与素纸竖题共用暖纸反白、朱砂单点、宋黑字体，是同一审美主张在「热闹」场景的说法。
+     满版底色由 accent 派生，换风格预设时联动；不出现第二块彩色，也不堆砌装饰框。 */
+  warmtype: {
+    name: '暖色叠字',
+    draw: function (ctx, P) {
+      var w = P.w, h = P.h, c = P.content, s = P.style, m = P.m, f = P.fonts;
+      var U = Math.min(w, h * 1.35);
+      var pad = m.m;
+      var PAPER = '#f2efe6', INK = '#121214';
+
+      /* 满版底色：由 accent 派生同色系浅一档的暖调，明度夹在 0.50，
+         使墨色正文与暖纸反白巨字同时可读；默认赭石落到暖陶橙。 */
+      var AH = rgbToHsl.apply(null, hexToRgb(s.accent || (P.analysis && P.analysis.accent) || '#9a5b3e'));
+      var field = hslCss(AH[0] + 8, clamp(Math.max(AH[1], 0.42), 0.42, 0.68), 0.53);
+      var pal = {
+        panel: field,
+        ink: INK,
+        ink2: hexA(INK, 0.86),
+        ink3: hexA(INK, 0.78),
+        accent: s.accent || readableAccent((P.analysis && P.analysis.accent) || '#ff5a3c', field)
+      };
+      P.pal = pal;
+      // 遮罩按压暗处理，提升圆内反白巨字的对比度
+      P.style = Object.assign({}, s, { tone: 'light' });
+
+      ctx.fillStyle = field;
+      ctx.fillRect(0, 0, w, h);
+
+      // 圆形图窗：图字咬合的主体，偏右留出左侧墨色大字区，按短边缩放不变形
+      var cr = U * 0.29, cx = w * 0.68, cy = h * 0.56;
+      var rect = { x: cx - cr, y: cy - cr, w: cr * 2, h: cr * 2 };
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.clip();
+      photo(ctx, P, rect, { blur: s.mask === 'blur' });
+      if (s.mask !== 'none') mask(ctx, P, rect);
+      // 暗层 + 暖调统一圆内光影：真图再亮，暖纸反白字压过照片仍清晰
+      ctx.fillStyle = hexA(INK, 0.44);
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.fillStyle = hexA(field, 0.16);
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.restore();
+
+      // ---- 巨字标题：短标题走双色错位压圆；长标题（>8 token）走圆外墨色横排 ----
+      var rawLines = String(c.title == null ? '' : c.title).split('\n')
+        .map(function (ln) { return ln.trim(); }).filter(Boolean).slice(0, 2);
+      var toks = tokenize(rawLines.join('')).filter(function (t) { return t !== ' '; });
+      var ts0 = m.title * 1.18;
+      if (rawLines.length && !('title' in BASES)) BASES.title = ts0;
+      var firstMaxW = Math.max(w * 0.16, cx - cr - pad * 0.8);
+      var secondMaxW = cr * 1.52;
+      if (toks.length > 8) {
+        var lg = fitBlock(ctx, {
+          role: 'title', text: rawLines.join(''), size: ts0, weight: f.titleWeight,
+          family: f.title, ls: ts0 * 0.01, lh: 1.14, maxW: firstMaxW, align: 'left'
+        }, 4);
+        if (lg) paint(ctx, lg, pad * 0.8, h * 0.50, pal.ink);
+        if (!s.decorOff) {
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(pad * 0.8, h * 0.50 + (lg ? lg.height : 0) + m.gapS * 0.45,
+            Math.min(w * 0.2, firstMaxW), Math.max(2, w * 0.0025));
+        }
+      } else {
+        var bigSize = ts0, bGuard = 0, big1 = null, big2 = null;
+        function bigLine(text, idx, size) {
+          return makeBlock(ctx, {
+            role: 'title', text: text, size: size, weight: f.titleWeight,
+            family: f.title, ls: size * 0.01, lh: 1.06,
+            maxW: idx === 0 ? firstMaxW : secondMaxW, align: 'left'
+          });
+        }
+        while (bGuard < 40 && bigSize > m.title * 0.42) {
+          big1 = bigLine(rawLines[0], 0, bigSize);
+          big2 = rawLines.length > 1 ? bigLine(rawLines[1], 1, bigSize) : null;
+          // 每行都保持单行，西文整词就不会被 wrapText 拆开
+          if (big1.lines.length === 1 && (!big2 || big2.lines.length === 1)) break;
+          bigSize *= 0.94;
+          bGuard++;
+        }
+        var y1 = h * 0.52;
+        if (big2) {
+          paint(ctx, big1, pad * 0.8, y1, pal.ink);
+          paint(ctx, big2, cx - cr * 0.72, y1 + big1.lh * 1.06, PAPER);
+          if (!s.decorOff) {
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(pad * 0.8, y1 + big1.size * 0.14,
+              Math.min(w * 0.2, big1.width), Math.max(2, w * 0.0025));
+          }
+        } else {
+          paint(ctx, big1, cx - cr * 0.72, cy - big1.height / 2, PAPER);
+        }
+      }
+
+      // ---- 左上：眉标极小宽字距 ----
+      var kBlk = c.kicker ? fitBlock(ctx, {
+        role: 'kicker', text: c.kicker, size: m.kicker * 0.92, weight: f.kickerWeight,
+        family: f.kicker, ls: m.kicker * 0.22, maxW: w * 0.36, align: 'left', balance: true
+      }, 2) : null;
+      if (kBlk) paint(ctx, kBlk, pad, pad * 0.95, pal.ink3);
+
+      // ---- 右侧：中文副标题竖排小字；纯西文改左上横排，不逐字母拆 ----
+      if (c.sub) {
+        var subStr = String(c.sub);
+        if (CJK.test(subStr)) {
+          var vSize = m.sub * 0.72, vBlk = null, vGuard = 0;
+          while (vGuard < 30 && vSize > m.sub * 0.40) {
+            setFont(ctx, vSize, f.bodyWeight, f.body);
+            setSpacing(ctx, 0);
+            vBlk = makeBlock(ctx, {
+              role: 'sub', text: subStr, size: vSize, weight: f.bodyWeight,
+              family: f.body, ls: 0, lh: 1.46, maxW: vSize * 1.02, align: 'center'
+            });
+            if (vBlk.height <= h * 0.30) break;
+            vSize *= 0.94;
+            vGuard++;
+          }
+          // 竖排小字：右缘对齐到安全边，避免居中基准把字块推出版心
+          if (vBlk) paint(ctx, vBlk, w - pad * 0.30 - vBlk.width / 2, h * 0.12, pal.ink2);
+        } else {
+          var enSub = fitBlock(ctx, {
+            role: 'sub', text: subStr, size: m.sub * 0.66, weight: f.bodyWeight,
+            family: f.body, ls: m.sub * 0.08, maxW: w * 0.36, align: 'left', balance: true
+          }, 2);
+          if (enSub) paint(ctx, enSub, pad, pad * 0.95 + (kBlk ? kBlk.height + m.gapS * 0.45 : 0), pal.ink2);
+        }
+      }
+
+      // ---- 底部：左正文、右落款，方印跟落款走（朱砂单点）----
+      var bottomY = h - pad;
+      var footBlk = c.footer ? fitBlock(ctx, {
+        role: 'footer', text: c.footer, size: m.footer * 1.02, weight: f.kickerWeight,
+        family: f.kicker, ls: m.footer * 0.16, maxW: w * 0.40, align: 'right', balance: true
+      }, 2) : null;
+      if (footBlk) paint(ctx, footBlk, w - pad, bottomY - footBlk.height, pal.ink);
+      var bodyBlk = c.body ? fitBlock(ctx, {
+        role: 'body', text: c.body, size: m.body * 0.96, weight: f.bodyWeight,
+        family: f.body, ls: 0, lh: 1.65, maxW: w * 0.42, align: 'left', balance: true
+      }, 3) : null;
+      if (bodyBlk) paint(ctx, bodyBlk, pad, bottomY - bodyBlk.height, pal.ink2);
+      if (!s.sealOff) {
+        var sealSide = w * 0.032;
+        var sealY = footBlk ? bottomY - footBlk.height - sealSide - m.gapS * 0.7 : bottomY - sealSide;
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(w - pad - sealSide, sealY, sealSide, sealSide);
+      }
+    }
+  }
+};
+
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper', 'warmtype'];
 
   /* =====================================================================
    * 主渲染

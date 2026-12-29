@@ -1,4 +1,44 @@
 /* ============ PosterLab · UI ============ */
+/* 内嵌思源宋体（Source Han Serif CN，SIL OFL 1.1），GB2312 汉字子集；
+   双击 file:// 打开也能按相对路径加载，Canvas 绘制前由 app.js 显式等待就绪。 */
+@font-face {
+  font-family: "PL Source Han Serif";
+  src: url("../fonts/SourceHanSerifCN-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "PL Source Han Serif";
+  src: url("../fonts/SourceHanSerifCN-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+/* 内嵌思源黑体（Source Han Sans CN，SIL OFL 1.1），同一套 GB2312 子集；
+   600–800 统一走 Bold，避免「现代黑体」标题 800 落到 Heavy 太粗。 */
+@font-face {
+  font-family: "PL Source Han Sans";
+  src: url("../fonts/SourceHanSansCN-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "PL Source Han Sans";
+  src: url("../fonts/SourceHanSansCN-Bold.woff2") format("woff2");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "PL Source Han Sans";
+  src: url("../fonts/SourceHanSansCN-Heavy.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg: #0a0b0e;
   --bg2: #101116;

@@ -9,7 +9,7 @@
   'use strict';
 
   var KEY = 'posterlab.state.v1';
-  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper'];
+  var ORDER = ['center', 'band', 'panel', 'magazine', 'bigtype', 'minimal', 'festv', 'festg', 'paper', 'warmtype'];
   var DESIGN = { w: 1080, h: 1440 };
 
   /* ---------------- 基础工具 ---------------- */
@@ -300,6 +300,7 @@
     'state-corrupt': function () { return '{这不是合法 JSON'; },
     'style-preset': function () { return null; },
     'paper-layout': function () { return null; },
+    'warmtype-layout': function () { return null; },
     'undo-redo': function () { return baseState({ imgData: uiFixture() }); },
     'undo-boot-noimg': function () { return baseState({ imgData: '' }); },
     'race-layout': function () { return baseState({ imgData: uiFixture() }); },
@@ -487,7 +488,7 @@
     }
 
     var thumbs = $$('#tplGrid .tpl canvas');
-    ok(thumbs.length === 9, '9 个版式缩略图 canvas', thumbs.length);
+    ok(thumbs.length === 10, '10 个版式缩略图 canvas', thumbs.length);
     var blank = thumbs.filter(function (c) {
       if (!c.width || !c.height) return true;
       var m = meanRgb(c);
@@ -2653,7 +2654,7 @@
     var cols = getComputedStyle($('#tplGrid')).gridTemplateColumns.split(' ').filter(Boolean);
     ok(cols.length === 2, 'P2 网格 · 桌面宽度下为 2 列', cols.join(' '));
     var cards = $$('#tplGrid .tpl');
-    ok(cards.length === 9, 'P2 网格 · 9 张版式卡', String(cards.length));
+    ok(cards.length === 10, 'P2 网格 · 10 张版式卡', String(cards.length));
     var rows = {};
     cards.forEach(function (c) {
       var top = Math.round(c.getBoundingClientRect().top);
@@ -2662,9 +2663,9 @@
     });
     var tops = Object.keys(rows).sort(function (a, b) { return a - b; });
     var counts = tops.map(function (k) { return rows[k].length; });
-    ok(tops.length === 5, 'P2 网格 · 9 卡排成 5 行', String(tops.length));
-    ok(counts.slice(0, 4).every(function (n) { return n === 2; }) && counts[4] === 1,
-      'P2 网格 · 前 4 行每行 2 卡，末行 1 卡', counts.join(','));
+    ok(tops.length === 5, 'P2 网格 · 10 卡排成 5 行', String(tops.length));
+    ok(counts.every(function (n) { return n === 2; }),
+      'P2 网格 · 每行 2 卡，没有空行', counts.join(','));
 
     var sizeSec = $('#s-title').closest('.sec');
     var sizeHead = sizeSec.querySelector('.secHead').textContent;
@@ -3566,6 +3567,79 @@
     ok(a3 < a2, '素纸竖题 · 隐藏版式饰线后强调色像素再减少', a2 + '→' + a3);
   }
 
+  /* ---------------- 用例：暖色叠字（第 10 套版式） ---------------- */
+  async function runWarmtypeLayout() {
+    await document.fonts.ready;
+    await settle();
+    $('#tplGrid .tpl[data-id="warmtype"]').click();
+    await settle();
+    eq('暖色叠字 · 已切换版式', JSON.parse(localStorage.getItem(KEY)).layout, 'warmtype');
+    var cv = $('#poster'), all = cv.__blocks || [];
+    function role(r) { return ($('#poster').__blocks || []).filter(function (b) { return b.role === r; }); }
+    var t = role('title');
+    ok(t.length === 2 && t[0].color !== t[1].color,
+      '暖色叠字 · 双行标题墨色与暖纸反白分色',
+      t.map(function (b) { return b.color; }).join(' | '));
+    ok(all.every(function (b) {
+      return b.x >= -1 && b.y >= -1 && b.x + b.w <= DESIGN.w + 1 && b.y + b.h <= DESIGN.h + 1;
+    }), '暖色叠字 · 所有块不越出画布', all.length + ' 块');
+    ok(t[0].x + t[0].w <= DESIGN.w * 0.45 && t[1].x >= DESIGN.w * 0.45,
+      '暖色叠字 · 墨字在左、反白字压圆错位',
+      t.map(function (b) { return b.x.toFixed(0) + '..' + (b.x + b.w).toFixed(0); }).join(' | '));
+    // 满版底色由 accent 派生，不是暖纸也不是纯黑
+    var px = cv.getContext('2d').getImageData(4, 4, 1, 1).data;
+    ok(px[0] > 140 && px[0] > px[2] + 50 && px[1] > px[2] + 20,
+      '暖色叠字 · 满版暖调底色', px[0] + ',' + px[1] + ',' + px[2]);
+
+    // 纯西文：整词横排不拆字母
+    var ta = $('#f-title');
+    ta.value = 'LIGHT\nMATERIAL';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var en = role('title');
+    ok(en.length === 2 && en.every(function (b) { return b.lines === 1 && b.w > b.h; }),
+      '暖色叠字 · 纯西文标题整词不拆',
+      en.map(function (b) { return b.lines + ' 行 ' + b.w.toFixed(0) + '×' + b.h.toFixed(0); }).join(' | '));
+
+    // 长标题：走圆外墨色横排，不压圆、不越界
+    ta.value = '让日常重新被看见：城市公共艺术季十周年纪念特展';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var lg = role('title');
+    ok(lg.length >= 1 && lg.length <= 2 && lg[0].x + lg[0].w <= DESIGN.w * 0.45,
+      '暖色叠字 · 长标题走圆外横排不压图',
+      lg.map(function (b) { return (b.x + b.w).toFixed(0); }).join(','));
+    ok(($('#poster').__blocks || []).every(function (b) {
+      return b.x >= -1 && b.y >= -1 && b.x + b.w <= DESIGN.w + 1 && b.y + b.h <= DESIGN.h + 1;
+    }), '暖色叠字 · 长标题不越出画布');
+
+    // 印章开关可用且生效（对比右下区域像素变化）
+    ta.value = '留白\n即是语言';
+    fire(ta, 'input');
+    await sleep(200);
+    await settle();
+    var rows = $$('#elemList .elemRow');
+    ok(rows[0] && rows[0].className.indexOf('disabled') < 0,
+      '暖色叠字 · 印章开关可用', rows[0] ? rows[0].className : 'none');
+    function region() {
+      var c = $('#poster'), g = c.getContext('2d');
+      var x = Math.round(c.width * 0.80), y = Math.round(c.height * 0.72);
+      return g.getImageData(x, y, Math.round(c.width * 0.18), Math.round(c.height * 0.22)).data;
+    }
+    var before = region();
+    rows[0].querySelector('.elemBtn').click();
+    await settle();
+    var after = region();
+    var diff = 0;
+    for (var i = 0; i < before.length; i += 4) {
+      if (Math.abs(before[i] - after[i]) + Math.abs(before[i + 1] - after[i + 1]) +
+          Math.abs(before[i + 2] - after[i + 2]) > 30) diff++;
+    }
+    ok(diff > 100, '暖色叠字 · 隐藏印章后右下区域像素变化', diff + ' 像素');
+  }
+
   function restoreFixturePng(a, b) {
     var c = document.createElement('canvas');
     c.width = 540; c.height = 720;
@@ -3834,7 +3908,8 @@
     'fix-undo-fail-keep': { title: '修复 · 撤销失败后历史步数保留', run: runFixUndoFailKeep },
     'fix-redo-fail-keep': { title: '修复 · 重做失败后历史步数保留', run: runFixRedoFailKeep },
     'style-preset': { title: '风格 · 预设套用与我的风格', run: runStylePreset },
-    'paper-layout': { title: '素纸竖题 · 竖排分列、长标题缩排与印章饰线', run: runPaperLayout }
+    'paper-layout': { title: '素纸竖题 · 竖排分列、长标题缩排与印章饰线', run: runPaperLayout },
+    'warmtype-layout': { title: '暖色叠字 · 满版暖调、双色巨字与长标题避让', run: runWarmtypeLayout }
   };
 
   window.__RT = {
@@ -3845,7 +3920,7 @@
     ready: function () {
       try {
         return !!(window.PosterLab && document.readyState === 'complete' &&
-          $('#poster') && $('#poster').__blocks && $$('#tplGrid .tpl').length === 9);
+          $('#poster') && $('#poster').__blocks && $$('#tplGrid .tpl').length === 10);
       } catch (e) { return false; }
     },
 
