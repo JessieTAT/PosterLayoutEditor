@@ -1,79 +1,80 @@
 # PosterLab
 
-A zero-dependency poster layout editor. You provide a background image and copy, and the tool lays out the page. You then adjust the result by hand.
+零依赖的海报排版编辑器。提供一张底图和一段文案，工具负责排好版；在此之上再手动微调。
 
-## Run it
+## 运行
 
-Open `index.html` in a modern browser. Double-clicking the file works. No build step, no server, and no npm install.
+用现代浏览器打开 `index.html` 即可，双击文件就能用。不需要构建、服务器或 `npm install`。
 
-Chrome is the tested browser. The product code has no runtime dependency.
+已验证的浏览器是 Chrome。产品代码本身没有任何运行时依赖。
 
-## What it does
+## 功能
 
-PosterLab offers ten layouts: 居中聚焦, 底部色带, 左侧竖栏, 杂志上下, 大字压图, 留白边框, 节日竖排, 节日贺卡, 素纸竖题 (the default), and 暖色叠字 (warm full-bleed field with a circular photo window and oversized two-tone title).
+提供 10 种版式：居中聚焦、底部色带、左侧竖栏、杂志上下、大字压图、留白边框、节日竖排、节日贺卡、素纸竖题（默认）、暖色叠字（满版暖调底、圆形图窗、双色错位巨字）。
 
-You can:
+支持的操作：
 
-- Upload a background image, then move and scale its framing.
-- Enter copy in five blocks: 眉标, 标题, 副标题, 正文, and 落款.
-- Set font, size, and color for each block. Drag a block to fine-tune its position.
-- Align selected blocks, or use the arrow keys for small moves.
-- Pick a canvas size, lock the aspect ratio, and zoom or pan the canvas.
-- Upload decorative images such as lettering or seals. Drag, scale, and rotate them.
-- Hide the seal or the layout decorations without deleting your content.
-- Apply a style preset (素纸 / 清冥 / 暮影 / 礼序), or save the current style as your own.
-- Choose light or dark text, set an accent color, or sample the accent from the image.
-- Ask for three layout suggestions based on the image and the copy.
-- Undo and redo changes with `Ctrl+Z` and `Ctrl+Y`.
-- Save the project as JSON and restore it later.
+- 上传底图，拖动并缩放取景。
+- 填写五个文字块：眉标、标题、副标题、正文、落款。
+- 单独设置每个文字块的字体、字号、颜色；拖动文字块微调位置。
+- 多选文字块对齐，或用方向键小幅移动。
+- 选择画幅、锁定长宽比，缩放或平移画布。
+- 上传装饰图（题字、印章等），拖动、缩放、旋转。
+- 隐藏印章或版式装饰，不删除已有文案。
+- 应用风格预设（素纸、清冥、暮影、礼序），或把当前风格另存为「我的风格」。
+- 切换亮色或暗色文字，设置强调色，或从底图取色作为强调色。
+- 根据底图和文案生成 3 个版式建议。
+- 用 `Ctrl+Z` / `Ctrl+Y` 撤销和重做。
+- 将项目保存为 JSON，之后恢复。
 
-## History and snapshot recovery
+## 历史与快照恢复
 
-Undo and redo restore full snapshots, including the background image. Because image decoding is asynchronous, edits made during a restore are still recorded in history. If a restore fails, the current state, image, and history stack are rolled back together so the step being restored is not consumed and retrying undo or redo works. Regression cases `fix-restore-window`, `fix-restore-failure`, `fix-undo-fail-keep`, and `fix-redo-fail-keep` cover this behavior.
+撤销和重做以完整快照为单位恢复，包含底图。由于图片解码是异步的，恢复期间的编辑仍会记入历史。若某次恢复失败，当前状态、底图和历史栈会一起回滚，被恢复的这一步不会被消耗，重试撤销或重做仍可生效。回归用例 `fix-restore-window`、`fix-restore-failure`、`fix-undo-fail-keep`、`fix-redo-fail-keep` 覆盖这一行为。
 
-## Where data lives
+## 数据存放
 
-The editor keeps the current project in `localStorage` under `posterlab.state.v1`. Panel state uses `posterlab.ui.v1`. Nothing is uploaded. Use the **项目** menu to back up or restore a project as a JSON file.
+编辑器把当前项目存在 `localStorage` 的 `posterlab.state.v1` 下，面板状态存在 `posterlab.ui.v1`。不会上传任何内容。可通过「项目」菜单把项目备份为 JSON 文件，或从 JSON 恢复。
 
-Export produces a 2x PNG. Canvas dimensions above 4096 px are rejected because the browser cannot render the doubled image.
+导出为 2 倍 PNG。画布尺寸超过 4096 px 会被拒绝，因为浏览器无法渲染翻倍后的图像。
 
-## Project structure
+## 项目结构
 
 ```
-index.html            editor interface
-css/style.css         styles
-js/render.js          canvas rendering engine, image analysis, palette
-js/app.js             interface logic, state, history, controls
-js/advisor.js         pure functions for layout suggestions
-tests/                regression suite and acceptance driver
-acceptance/           acceptance report, results, and screenshots
-CHANGELOG.md          change history
+index.html            编辑器界面
+css/style.css         样式
+js/render.js          Canvas 渲染引擎、底图分析、配色
+js/app.js             界面逻辑、状态、历史、控件
+js/advisor.js         版式建议纯函数
+fonts/                内嵌思源宋体 / 思源黑体子集与 OFL 许可
+tests/                回归套件与验收驱动
+acceptance/           验收报告、结果与截图
+CHANGELOG.md          变更记录
 ```
 
-`js/render.js` owns rendering. The preview, thumbnails, and export all call the same `PL.render` function, so the preview matches the exported file.
+`js/render.js` 负责渲染。预览、缩略图和导出都调用同一个 `PL.render`，所以预览与导出文件一致。
 
-## Tests
+## 测试
 
-Two independent suites cover the product. Both drive a real Chrome instance.
+两套相互独立的套件覆盖产品，都驱动真实的 Chrome。
 
 ```
 node tests/run-tests.mjs
 ```
 
-This is the tracked suite. It needs Node 22 or newer and a local Chrome or Chromium. It uses only built-in Node modules and the DevTools Protocol. It currently runs 68 cases with 753 assertions. Add `--only <name>` to run one case, or `--list` to see all case names.
+纳入版本管理的正式套件。需要 Node 22 或更新版本以及本机 Chrome / Chromium，只用 Node 内置模块与 DevTools Protocol。当前 71 个用例、823 条断言。加 `--only <名称>` 可单跑一个用例，加 `--list` 可列出全部用例名。
 
 ```
 node .workbuddy/tmp/run-tests.mjs
 ```
 
-This is a local suite kept outside version control. It needs Node and a local Chrome, and it starts a temporary server on port 8099 if none is running. It currently runs 20 suites.
+本地套件，不在版本管理内。需要 Node 与本机 Chrome，若 8099 端口没有服务会临时起一个。当前 20 套。
 
-Run both before committing. See `acceptance/REPORT.md` for the latest acceptance result and `acceptance/*.png` for the supporting screenshots.
+提交前两套都要跑。最新验收结果见 `acceptance/REPORT.md`，配套截图见 `acceptance/*.png`。
 
-## Known boundaries
+## 已知边界
 
-Source Han Serif CN and Source Han Sans CN (SIL OFL 1.1, licenses in `fonts/OFL.txt` and `fonts/OFL-Sans.txt`) are embedded as subsets in `fonts/`: Serif Regular 400 / SemiBold 600 and Sans Regular 400 / Bold 700 / Heavy 900, covering all 6,763 GB2312 Hanzi plus punctuation and Latin, about 8.1 MB total. Both families are first in their stacks, so "宋黑搭配", "全宋衬线", "现代黑体" and "超粗标题" render consistently on Windows, macOS, and `file://` without installing fonts. Rare characters outside the subsets fall back to the system fonts. Sans SemiBold requests are mapped to Bold (`font-weight: 600 800`) so the 800-weight modern title does not jump to Heavy.
+思源宋体 CN 与思源黑体 CN（SIL OFL 1.1，许可见 `fonts/OFL.txt` 与 `fonts/OFL-Sans.txt`）以子集形式内嵌在 `fonts/`：宋体 Regular 400 / SemiBold 600，黑体 Regular 400 / Bold 700 / Heavy 900，覆盖 GB2312 全部 6,763 个汉字及标点、拉丁字符，共约 8.1 MB。两个字族分别排在各自字体栈首位，因此「宋黑搭配」「全宋衬线」「现代黑体」「超粗标题」在 Windows、macOS 和 `file://` 下无需安装字体即可保持一致。子集之外的生僻字回退到系统字体。黑体的 SemiBold 请求映射到 Bold（`font-weight: 600 800`），避免 800 字重的现代黑体标题跳到 Heavy。
 
-The remaining families (mono, kai) still come from the operating system, or you can upload your own ttf, otf, or woff file. Uploaded font binaries live in IndexedDB, not in the JSON backup, so another machine needs the font uploaded again. Full Chinese font files are large; use a small font file. Uploaded fonts usually carry one weight, so bold is synthesized by the browser.
+其余字族（等宽、楷体）仍来自操作系统，也可以上传自己的 ttf、otf、woff 字体。上传的字体文件存在 IndexedDB，不进入 JSON 备份，换一台机器需要重新上传。中文字体完整文件很大，请使用较小的字体文件。上传字体通常只有一个字重，粗体会由浏览器合成。
 
-The editor targets desktop Chrome at widths above 430 px. Narrow screens, touch input, Firefox, and Safari are not verified. Real operating-system drag sessions and the system file picker are not covered by the tests.
+编辑器面向桌面 Chrome，宽度 430 px 以上。窄屏、触屏、Firefox 和 Safari 未验证。真实操作系统的拖拽会话和系统文件选择器不在测试覆盖范围内。
